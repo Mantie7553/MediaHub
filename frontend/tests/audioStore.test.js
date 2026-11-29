@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest"
-import useAudioStore from "../src/stores/useAudioStore"
+import useAudioStore, { upcomingTrack } from "../src/stores/useAudioStore"
 
 const tracks = ["a", "b", "c", "d", "e"].map(id => ({ id, title: id }))
 const current = () => useAudioStore.getState().currentTrack?.id
@@ -115,5 +115,38 @@ describe("audio queue", () => {
         useAudioStore.getState().next()
         expect(current()).toBe("a")
         expect(useAudioStore.getState().isPlaying).toBe(false)
+    })
+})
+
+describe("upcomingTrack", () => {
+    beforeEach(() => {
+        useAudioStore.getState().stop()
+        useAudioStore.setState({ shuffle: false, repeat: "off" })
+    })
+    const upcoming = () => upcomingTrack(useAudioStore.getState())?.id ?? null
+
+    it("is the next track in play order", () => {
+        useAudioStore.getState().playAlbum(tracks, 1)
+        expect(upcoming()).toBe("c")
+    })
+
+    it("follows the shuffled order", () => {
+        useAudioStore.setState({ shuffle: true })
+        useAudioStore.getState().playAlbum(tracks, 2)
+        const { queue, order } = useAudioStore.getState()
+        expect(upcoming()).toBe(queue[order[1]].id)
+    })
+
+    it("wraps to the first track only with repeat all", () => {
+        useAudioStore.getState().playAlbum(tracks, 4)
+        expect(upcoming()).toBe(null)
+        useAudioStore.setState({ repeat: "all" })
+        expect(upcoming()).toBe("a")
+    })
+
+    it("is nothing for a single track or an empty queue", () => {
+        expect(upcoming()).toBe(null)
+        useAudioStore.getState().play(tracks[0])
+        expect(upcoming()).toBe(null)
     })
 })

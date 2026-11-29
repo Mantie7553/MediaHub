@@ -395,3 +395,70 @@ func TestGetTranscodeReusesSegments(t *testing.T) {
 		t.Fatal("a burned in subtitle treated as the same transcode")
 	}
 }
+
+func TestGetTranscodeReusesSubtitlesOfOtherVariants(t *testing.T) {
+	temp := t.TempDir()
+	manifest := streamManifest{Source: "in.mkv", Duration: 30, AudioIndex: 1,
+		Subtitles: []subtitleTrack{{Index: 3, File: "subs_3.vtt", AssFile: "subs_3.ass"}},
+		Fonts:     []fontFile{{Index: 5, File: "font_5.ttf"}}}
+
+	// the first audio track's folder has everything extracted
+	first := filepath.Join(temp, "episode-1-a1")
+	if _, err := NewHandler(nil).getTranscode("episode-1-a1", first, manifest); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"subs_3.vtt", "subs_3.ass", "font_5.ttf"} {
+		if err := os.WriteFile(filepath.Join(first, name), []byte(name), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// a different file with the same id prefix must not be used
+	other := manifest
+	other.Source = "other.mkv"
+	if _, err := NewHandler(nil).getTranscode("episode-12-a1", filepath.Join(temp, "episode-12-a1"), other); err != nil {
+		t.Fatal(err)
+	}
+
+	second := manifest
+	second.AudioIndex = 2
+	tc, err := NewHandler(nil).getTranscode("episode-1-a2", filepath.Join(temp, "episode-1-a2"), second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"subs_3.vtt", "subs_3.ass", "font_5.ttf"} {
+		data, err := os.ReadFile(filepath.Join(temp, "episode-1-a2", name))
+		if err != nil || string(data) != name {
+			t.Fatalf("%s not reused: %q, %v", name, data, err)
+		}
+	}
+	if tc.subsDone != nil {
+		t.Fatal("subtitles extracted again although they were reused")
+	}
+}
+
+func TestReuseSubtitlesIgnoresOtherFiles(t *testing.T) {
+	temp := t.TempDir()
+	manifest := streamManifest{Source: "in.mkv", Duration: 30, AudioIndex: 1,
+		Subtitles: []subtitleTrack{{Index: 3, File: "subs_3.vtt"}}}
+	sibling := filepath.Join(temp, "episode-1-a1")
+	if err := os.MkdirAll(sibling, 0755); err != nil {
+		t.Fatal(err)
+	}
+	changed := manifest
+	changed.Duration = 31
+	if err := writeJSONAtomic(filepath.Join(sibling, manifestFile), changed); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sibling, "subs_3.vtt"), []byte("old"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := filepath.Join(temp, "episode-1-a2")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	reuseSubtitles(dir, manifest)
+	if fileExists(filepath.Join(dir, "subs_3.vtt")) {
+		t.Fatal("subtitles of a replaced file were reused")
+	}
+}

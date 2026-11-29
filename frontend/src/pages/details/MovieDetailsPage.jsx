@@ -6,7 +6,7 @@ import NotFound from "../../components/states/NotFound";
 import { DetailsSkeleton } from "../../components/states/Skeletons";
 import { toast } from "../../stores/useToastStore";
 import { openViewer } from "../../utils/navigation";
-import { useMediaItem, useUserContent, useRemoveFromList } from "../../hooks";
+import { useMediaItem, useUserContent, useRemoveFromList, usePrepareStream } from "../../hooks";
 import DeleteFromServerButton from "../../components/DeleteFromServerButton";
 import Format from "../../utils/format";
 import { ListPlus, PencilLine, Play, RotateCcw, Upload } from "lucide-react";
@@ -42,15 +42,17 @@ export default function MovieDetailsPage() {
             .catch(err => toast.error(err, "Could not update your list"));
     }
 
+    // resume unless barely started or within the last 2 minutes (credits)
+    const position = movie?.metadata.position_secs ?? 0
+    const duration = movie?.metadata.duration_secs ?? 0
+    const canResume = position > 30 && (!duration || position < duration - 120)
+    // transcode what Play plays before it's pressed
+    usePrepareStream("movie", movie?.metadata.file_path ? id : null, canResume ? position : 0)
+
     if (loading) return <DetailsSkeleton />
     if (notFound) return <NotFound title="Movie not found" hint="This movie isn't in the library any more. It may have been removed." />
     if (error) return <ErrorState error={error} title="Couldn't load this movie" onRetry={refetch} showBack />
     if (!movie) return null
-
-    // resume unless barely started or within the last 2 minutes (credits)
-    const position = movie.metadata.position_secs ?? 0
-    const duration = movie.metadata.duration_secs ?? 0
-    const canResume = position > 30 && (!duration || position < duration - 120)
 
     const runtime = movie.metadata.runtime_mins
     const year = movie.release_date && Format.year(movie.release_date) !== "0" ? Format.year(movie.release_date) : null

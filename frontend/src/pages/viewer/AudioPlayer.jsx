@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { Play, Pause, X, Music, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Volume2, VolumeX } from "lucide-react"
-import useAudioStore, { REPEAT_LABELS } from "../../stores/useAudioStore"
+import useAudioStore, { REPEAT_LABELS, upcomingTrack } from "../../stores/useAudioStore"
 import useSidebarStore from "../../stores/useSidebarStore"
 import api from "../../services/api"
 import { Link, useLocation } from "react-router-dom"
@@ -15,6 +15,9 @@ const RESTART_AFTER_SECS = 3
 const KEY_SEEK_SECS = 5
 // how often the position is remembered while playing, for picking up after a reload
 const SAVE_EVERY_SECS = 5
+// how long a signed stream link is reused. Its token lasts at least an hour, so a track started
+// with one this old still has half an hour left
+const SIGNED_FOR_MS = 30 * 60 * 1000
 // the lock screen actions the bar registers, cleared again when it hides
 const MEDIA_ACTIONS = ["play", "pause", "previoustrack", "nexttrack", "seekto", "seekbackward", "seekforward"]
 
@@ -79,11 +82,31 @@ export default function AudioPlayer() {
 
     const baseURL = import.meta.env.VITE_API_URL
 
-    // the audio element can't send the Bearer header, so fetch a signed URL for the track
-    async function loadTrack(trackId, resumeAt = 0) {
-        let res
+    // signed stream links by track, so a track signed ahead (the next in the queue) starts
+    // without asking the server first: { url, cover, at }
+    const signedRef = useRef(new Map())
+
+    // the audio element can't send the Bearer header, so it plays a signed URL. Signing one
+    // also has the server start copying the file off the NAS. fresh skips a reused one
+    async function signTrack(trackId, fresh = false) {
+        const reused = signedRef.current.get(trackId)
+        if (!fresh && reused && Date.now() - reused.at < SIGNED_FOR_MS) return reused
+        const res = await api.get(`/stream/music/${trackId}/url`)
+        const signed = { url: res.data.url, cover: res.data.cover, at: Date.now() }
+        signedRef.current.set(trackId, signed)
+        return signed
+    }
+
+    // sign the track that plays next while this one plays, so moving on doesn't wait for it
+    function signUpcoming() {
+        const upcoming = upcomingTrack(useAudioStore.getState())
+        if (upcoming) signTrack(upcoming.id).catch(() => {})
+    }
+
+    async function loadTrack(trackId, resumeAt = 0, fresh = false) {
+        let signed
         try {
-            res = await api.get(`/stream/music/${trackId}/url`)
+            signed = await signTrack(trackId, fresh)
         } catch {
             return
         }
@@ -92,8 +115,8 @@ export default function AudioPlayer() {
         // the track may have changed while the URL was being fetched
         if (!audio || useAudioStore.getState().currentTrack?.id !== trackId) return
 
-        audio.src = `${baseURL}${res.data.url}`
-        if (res.data.cover) setFreshCover({ id: trackId, url: `${baseURL}${res.data.cover}` })
+        audio.src = `${baseURL}${signed.url}`
+        if (signed.cover) setFreshCover({ id: trackId, url: `${baseURL}${signed.cover}` })
         if (resumeAt > 0) {
             audio.addEventListener("loadedmetadata", () => {
                 audio.currentTime = resumeAt
@@ -108,7 +131,7 @@ export default function AudioPlayer() {
     function handleError() {
         if (!audioRef.current || !currentTrack || remintedRef.current) return
         remintedRef.current = true
-        loadTrack(currentTrack.id, audioRef.current.currentTime)
+        loadTrack(currentTrack.id, audioRef.current.currentTime, true)
     }
 
     // move through the queue. Landing on the same track (a queue of one) loads nothing new, so
@@ -386,11 +409,12 @@ export default function AudioPlayer() {
     return <>
         <audio
             ref={audioRef}
+            preload="auto"
             onTimeUpdate={handleTimeUpdate}
             onEnded={handleEnded}
             onError={handleError}
             onLoadedMetadata={registerMediaHandlers}
-            onPlaying={() => { remintedRef.current = false; registerMediaHandlers() }}
+            onPlaying={() => { remintedRef.current = false; registerMediaHandlers(); signUpcoming() }}
         />
         {/* sits above the mobile tab bar, and beside the sidebar on desktop */}
         <div ref={barRef} className={`fixed right-0 left-0 z-50 transition-[left] duration-200 ${onLogin ? "hidden" : ""}

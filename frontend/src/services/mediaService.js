@@ -110,3 +110,15 @@ export function linkSuwayomi(mangaId, suwayomiMangaId) {
 export function unlinkSuwayomi(mangaId) {
     return api.delete(`/admin/manga/${mangaId}/suwayomi`)
 }
+
+/**
+ * Have the server start transcoding an episode or movie before it's played, so play starts
+ * straight away. Nothing to wait for and nothing to show if it fails, play still works
+ * @param {string} type "episode" or "movie"
+ * @param {string} id the episode or movie id
+ * @param {number} [start] where play will start, in seconds
+ */
+export function prepareStream(type, id, start = 0) {
+    const params = start > 0 ? { start: Math.floor(start) } : {}
+    return api.post(`/stream/media/${type}/${id}/prepare`, null, { params }).catch(() => {})
+}

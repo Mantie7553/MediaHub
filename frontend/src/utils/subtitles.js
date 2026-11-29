@@ -26,3 +26,15 @@ function canRenderAss() {
     return typeof Worker !== "undefined" && typeof WebAssembly !== "undefined" &&
         typeof OffscreenCanvas !== "undefined"
 }
+
+/**
+ * Whether the chosen subtitle track can be shown yet: nothing to download for none or a
+ * burned in one, otherwise its WebVTT or ASS file has downloaded
+ * @param {object|null} track the chosen track ({ url, assUrl, burn }), null for off
+ * @param {object} vttFiles downloaded WebVTT files by track url
+ * @param {object} assFiles downloaded ASS files by track ass url
+ */
+export function subtitleReady(track, vttFiles, assFiles) {
+    if (!track || track.burn) return true
+    return !!(track.url && vttFiles[track.url]) || !!(track.assUrl && assFiles[track.assUrl])
+}
