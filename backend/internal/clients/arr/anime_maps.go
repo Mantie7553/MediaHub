@@ -65,9 +65,11 @@ Params:
 */
 func buildAnimeMaps(entries []fribbEntry) AnimeMaps {
 	tmdbToAnilist := make(map[int]int)
+	anilistToTmdb := make(map[int]int)
 	for _, e := range entries {
 		if e.Type == "MOVIE" && e.AnilistID > 0 && len(e.TmdbID.Movie) > 0 {
 			tmdbToAnilist[e.TmdbID.Movie[0]] = e.AnilistID
+			anilistToTmdb[e.AnilistID] = e.TmdbID.Movie[0]
 		}
 	}
 
@@ -95,6 +97,7 @@ func buildAnimeMaps(entries []fribbEntry) AnimeMaps {
 	return AnimeMaps{
 		TvdbToAnilist: tvdbToAnilist,
 		TmdbToAnilist: tmdbToAnilist,
+		AnilistToTmdb: anilistToTmdb,
 		SeasonToMal:   seasonMalMap(entries),
 		AnilistToShow: anilistToShow,
 		ShowSeasons:   shows,

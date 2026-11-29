@@ -310,6 +310,19 @@ func (c *ArrClient) AddMovie(tmdbID int, qualityProfileID int, rootFolderPath st
 	return result.ID, nil
 }
 
+/*
+Function:	LookupMovies
+Purpose:	Radarr's matches for a search term: a title (with its year to narrow it), or
+"tmdb:<id>" for one movie. A match's id is 0 when Radarr doesn't have the movie yet
+*/
+func (c *ArrClient) LookupMovies(term string) ([]RadarrMovie, error) {
+	var results []RadarrMovie
+	if err := c.getJSON("/api/v3/movie/lookup?term="+url.QueryEscape(term), &results); err != nil {
+		return nil, err
+	}
+	return results, nil
+}
+
 func (c *ArrClient) GetAllMovies() ([]RadarrMovie, error) {
 	var result []RadarrMovie
 	req, err := http.NewRequest("GET", c.config.BaseURL+"/api/v3/movie", nil)

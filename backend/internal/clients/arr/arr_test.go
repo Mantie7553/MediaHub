@@ -214,3 +214,49 @@ func TestEpisodeListed(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildAnimeMapsMovieIDs(t *testing.T) {
+	movie := fribbEntry{Type: "MOVIE", AnilistID: 21519}
+	movie.TmdbID.Movie = []int{372058}
+	noTmdb := fribbEntry{Type: "MOVIE", AnilistID: 47}
+	tv := fribbEntry{Type: "TV", AnilistID: 5081, TvdbID: 102261}
+	tv.TmdbID.Movie = []int{1}
+	m := buildAnimeMaps([]fribbEntry{movie, noTmdb, tv})
+
+	if got := m.AnilistToTmdb[21519]; got != 372058 {
+		t.Errorf("AnilistToTmdb[21519] = %d, want 372058", got)
+	}
+	if got := m.TmdbToAnilist[372058]; got != 21519 {
+		t.Errorf("TmdbToAnilist[372058] = %d, want 21519", got)
+	}
+	if _, ok := m.AnilistToTmdb[47]; ok {
+		t.Error("a movie with no TMDB id must have no entry")
+	}
+	if _, ok := m.AnilistToTmdb[5081]; ok {
+		t.Error("only movies map to TMDB movie ids")
+	}
+}
+
+func TestLookupMovies(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v3/movie/lookup" || r.Header.Get("X-Api-Key") != "key" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		if r.URL.Query().Get("term") != "tmdb:372058" {
+			w.Write([]byte(`[]`))
+			return
+		}
+		w.Write([]byte(`[{"id":3,"title":"Your Name.","tmdbId":372058,"year":2016}]`))
+	}))
+	defer srv.Close()
+	c := &ArrClient{config: ArrConfig{BaseURL: srv.URL, APIKey: "key"}, http: &http.Client{Timeout: 5 * time.Second}}
+
+	got, err := c.LookupMovies("tmdb:372058")
+	if err != nil || len(got) != 1 || got[0].ID != 3 || got[0].TmdbID != 372058 || got[0].Year != 2016 {
+		t.Errorf("LookupMovies = %+v, %v", got, err)
+	}
+	if got, err := c.LookupMovies("nothing"); err != nil || len(got) != 0 {
+		t.Errorf("no match = %+v, %v", got, err)
+	}
+}
