@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 
 	"github.com/Mantie7553/MediaHub/backend/internal/clients/arr"
 	"github.com/Mantie7553/MediaHub/backend/internal/clients/ytdlp"
@@ -145,32 +144,55 @@ func Dispatch(db *sql.DB, requestID string, mediaItemID string,
 		}
 
 	case "radarr":
-		// needs external ID
-		if externalID == nil {
-			return fail("the title has no external id to find it in Radarr", fmt.Errorf("media item has no external_id"))
-		}
-
-		extIDInt, err := strconv.Atoi(*externalID)
+		var ref movieRef
+		var knownTmdb, year sql.NullInt64
+		err = db.QueryRow(
+			`SELECT title, tmdb_id, COALESCE(external_id, ''), COALESCE(external_source::text, ''),
+			EXTRACT(YEAR FROM release_date)::int
+			FROM media_items WHERE id = $1`, mediaItemID,
+		).Scan(&ref.Title, &knownTmdb, &ref.ExternalID, &ref.Source, &year)
 		if err != nil {
-			return fail("the title's external id isn't a TMDB id", fmt.Errorf("invalid external_id"))
+			return fail(err.Error(), fmt.Errorf("failed to get movie: %w", err))
 		}
-		// connect to radarr and start downloading
+		ref.TmdbID, ref.Year = int(knownTmdb.Int64), int(year.Int64)
+
+		// a movie saved from search has an AniList id, not a TMDB id: Fribb's list or Radarr's
+		// own search finds the TMDB id Radarr adds movies by
+		maps, mapsErr := arr.LoadAnimeMaps()
+		if mapsErr != nil {
+			logger.Warn("anime maps unavailable for %s: %v", ref.Title, mapsErr)
+		}
 		rClient := arr.NewArrClient("RADARR_URL", "RADARR_API_KEY")
-		movieID, err := rClient.AddMovie(extIDInt, qualityProfile(rClient, "RADARR_QUALITY_PROFILE"), dest)
-
+		tmdbID, movieID, err := resolveTmdbID(ref, maps.AnilistToTmdb, rClient.LookupMovies)
 		if err != nil {
-			return fail("Radarr: "+err.Error(), fmt.Errorf("internal server error"))
+			return fail("couldn't find this movie's TMDB id: "+err.Error(), fmt.Errorf("radarr lookup failed: %w", err))
+		}
+
+		// Radarr may already have it; otherwise add it and start downloading
+		if movieID == 0 {
+			movieID, err = rClient.AddMovie(tmdbID, qualityProfile(rClient, "RADARR_QUALITY_PROFILE"), dest)
+			if err != nil {
+				return fail("Radarr: "+err.Error(), fmt.Errorf("internal server error"))
+			}
 		}
 
 		// save the content as a radarr item in the database
 		if _, err := db.Exec(
-			`INSERT INTO radarr_items (media_item_id, radarr_movie_id) 
-			VALUES ($1, $2)`,
+			`INSERT INTO radarr_items (media_item_id, radarr_movie_id)
+			VALUES ($1, $2)
+			ON CONFLICT (media_item_id) DO NOTHING`,
 			mediaItemID, movieID,
 		); err != nil {
 			logger.Error("failed to save radarr_id %s", err.Error())
 		}
 		notify.JobDownloading(db, jobID)
+		if _, err := db.Exec(
+			`UPDATE media_items SET tmdb_id = $1 WHERE id = $2 AND tmdb_id IS NULL
+			AND NOT EXISTS (SELECT 1 FROM media_items o WHERE o.type = 'movie' AND o.tmdb_id = $1 AND o.id <> $2)`,
+			tmdbID, mediaItemID,
+		); err != nil {
+			logger.Error("failed to save the TMDB id of %s: %s", ref.Title, err.Error())
+		}
 
 	case "mangadex":
 		go RunMangaDex(db, jobID, mediaItemID, dest)

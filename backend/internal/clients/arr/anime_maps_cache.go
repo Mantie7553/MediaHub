@@ -9,6 +9,8 @@ import (
 type AnimeMaps struct {
 	TvdbToAnilist map[int]int
 	TmdbToAnilist map[int]int
+	// each AniList movie's TMDB movie id, which Radarr adds movies by
+	AnilistToTmdb map[int]int
 	SeasonToMal   map[TvdbSeason]int
 	// each AniList entry's TVDB series and season
 	AnilistToShow map[int]TvdbSeason
