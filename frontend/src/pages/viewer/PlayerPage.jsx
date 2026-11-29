@@ -9,7 +9,8 @@ import { keyForFocused } from "../../utils/keys"
 import useDocumentTitle from "../../hooks/useDocumentTitle"
 import useApi from "../../hooks/useApi"
 import useAssRenderer from "../../hooks/useAssRenderer"
-import { subtitleMode } from "../../utils/subtitles"
+import { subtitleMode, subtitleReady } from "../../utils/subtitles"
+import { prepareStream } from "../../services/mediaService"
 import { watchedBetween } from "../../utils/watchTime"
 import { pictureRect, subtitleLift } from "../../utils/player"
 import useVideoState from "../../hooks/useVideoState"
@@ -28,6 +29,10 @@ const SKIP_TO_END_SECS = 2
 // what the skip button and the auto skip message call each part
 const SKIP_NAMES = { op: "opening", ed: "ending", recap: "recap", preview: "preview" }
 const NO_SEGMENTS = []
+// how long a first play waits for the chosen subtitles before playing without them
+const SUBTITLE_WAIT_MS = 10000
+// how close to the end the next episode starts transcoding, so it starts straight away
+const PREPARE_NEXT_SECS = 120
 
 export default function PlayerPage() {
     const location = useLocation();
@@ -71,6 +76,8 @@ export default function PlayerPage() {
     const [buffering, setBuffering] = useState(false);
     // which load has taken long enough to explain the wait, see the effect below
     const [slowLoad, setSlowLoad] = useState(null);
+    // the stream is ready but waits for the chosen subtitles before it plays
+    const [awaitingSubs, setAwaitingSubs] = useState(false);
     // the audio/subtitle panel. Opened by click rather than focus, because opening a
     // select's native picker takes focus away and would close a focus-based dropdown
     const [languagesOpen, setLanguagesOpen] = useState(false);
@@ -258,7 +265,8 @@ export default function PlayerPage() {
                     return
                 }
 
-                if (autoplayRef.current) video.play().catch(() => {})
+                // played once the chosen subtitles are here, so their first lines aren't missed
+                if (autoplayRef.current) setAwaitingSubs(true)
             })
             hls.on(Hls.Events.FRAG_LOADED, () => {
                 reminted = false
@@ -409,6 +417,26 @@ export default function PlayerPage() {
         console.warn("ASS subtitles could not be shown, using plain ones", err)
         setAssFailed(failed => ({ ...failed, [selectedTrack?.assUrl]: true }))
     })
+
+    // start playing once the chosen subtitles have downloaded, or without them after a while.
+    // Playing (or pausing) by hand first ends the wait
+    const subsReady = subtitleReady(selectedTrack, subtitleFiles, assFiles)
+    useEffect(() => {
+        const video = videoRef.current
+        if (!awaitingSubs || !video) return
+        // playing fires "play", which ends the wait
+        const stop = () => setAwaitingSubs(false)
+        const play = () => video.play().catch(stop)
+        const timer = subsReady ? null : setTimeout(play, SUBTITLE_WAIT_MS)
+        if (subsReady) play()
+        video.addEventListener("play", stop)
+        video.addEventListener("pause", stop)
+        return () => {
+            clearTimeout(timer)
+            video.removeEventListener("play", stop)
+            video.removeEventListener("pause", stop)
+        }
+    }, [awaitingSubs, subsReady])
 
     useEffect(() => {
         const video = videoRef.current
@@ -564,6 +592,24 @@ export default function PlayerPage() {
     // episode is played again. Tied to the episode that ended, so moving on clears it
     const [upNext, setUpNext] = useState(null)
     const countdown = upNext?.from === id ? upNext.secs : null
+
+    // near the end (or once the ending starts) the next episode starts transcoding, once
+    useEffect(() => {
+        const video = videoRef.current
+        if (!video || !nextEpisode) return
+        const ending = skipSegments.find(seg => seg.type === "ed")
+        let prepared = false
+        function onTimeUpdate() {
+            const t = video.currentTime
+            const nearEnd = video.duration > 0 && video.duration - t < PREPARE_NEXT_SECS
+            if (prepared || !(nearEnd || (ending && t >= ending.start))) return
+            prepared = true
+            prepareStream("episode", nextEpisode.id)
+        }
+        video.addEventListener("timeupdate", onTimeUpdate)
+        return () => video.removeEventListener("timeupdate", onTimeUpdate)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- nextEpisode is a new object each render, its id is what matters
+    }, [id, nextEpisode?.id, skipSegments])
     useEffect(() => {
         const video = videoRef.current
         if (!video || !nextEpisode) return
@@ -830,7 +876,7 @@ export default function PlayerPage() {
                 )}
             </div>
         )}
-        {!loading && buffering && (
+        {!loading && (buffering || (awaitingSubs && !subsReady)) && (
             <div className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none" role="status" aria-label="Buffering">
                 <span className="grid size-20 place-items-center rounded-full bg-black/50 backdrop-blur">
                     <span className="loading loading-spinner loading-lg"></span>

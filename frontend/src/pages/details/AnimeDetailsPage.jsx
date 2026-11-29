@@ -8,7 +8,7 @@ import EmptyState from "../../components/states/EmptyState";
 import { DetailsSkeleton, ListSkeleton } from "../../components/states/Skeletons";
 import { toast } from "../../stores/useToastStore";
 import { openViewer } from "../../utils/navigation";
-import { useMediaItem, useUserContent, useRemoveFromList } from "../../hooks";
+import { useMediaItem, useUserContent, useRemoveFromList, usePrepareStream } from "../../hooks";
 import DeleteFromServerButton from "../../components/DeleteFromServerButton";
 import { animeBadge } from "../../utils/status";
 import Format from "../../utils/format";
@@ -182,6 +182,16 @@ export default function AnimeDetailsPage() {
             .catch(err => toast.error(err, "Could not update the show"));
     }
 
+    const positionOf = ep => episodeProgress[ep.id]?.position ?? ep.position_secs ?? 0
+    const durationOf = ep => episodeProgress[ep.id]?.duration ?? ep.duration_secs ?? 0
+    // an episode whose file was deleted keeps its place in the list, but can't be played
+    const playable = episodes.filter(ep => ep.available !== false)
+    // the first episode not watched yet that can be played is where the user is up to
+    const nextEpisode = playable.find(ep => !watchedEpisodes.has(ep.id))
+    // the episode Play plays, transcoding before it's pressed
+    const playTarget = episodesLoaded ? nextEpisode ?? playable[0] ?? null : null
+    usePrepareStream("episode", playTarget?.id ?? null, nextEpisode ? positionOf(nextEpisode) : 0)
+
     if (loading) return <DetailsSkeleton />
     if (notFound) return <NotFound title="Show not found" hint="This show isn't in the library any more. It may have been removed." />
     if (error) return <ErrorState error={error} title="Couldn't load this show" onRetry={refetch} showBack />
@@ -196,14 +206,8 @@ export default function AnimeDetailsPage() {
     const seasonNumbers = Object.keys(seasons)
     const multiSeason = seasonNumbers.length > 1
 
-    const positionOf = ep => episodeProgress[ep.id]?.position ?? ep.position_secs ?? 0
-    const durationOf = ep => episodeProgress[ep.id]?.duration ?? ep.duration_secs ?? 0
-    // an episode whose file was deleted keeps its place in the list, but can't be played
-    const playable = episodes.filter(ep => ep.available !== false)
     const watch = (ep, position) => openViewer(navigate, `/watch/episode/${ep.id}`, { position, animeId: id, episodes: playable })
 
-    // the first episode not watched yet that can be played is where the user is up to
-    const nextEpisode = playable.find(ep => !watchedEpisodes.has(ep.id))
     const episodeLabel = ep => multiSeason ? `S${ep.season_number} · E${ep.episode_number}` : `Episode ${ep.episode_number}`
     const primary = nextEpisode
         ? { label: `${positionOf(nextEpisode) > 30 ? "Resume" : "Play"} ${episodeLabel(nextEpisode)}`, run: () => watch(nextEpisode, positionOf(nextEpisode)) }

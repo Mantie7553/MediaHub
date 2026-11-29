@@ -30,14 +30,29 @@ type Handler struct {
 	mu         sync.Mutex
 	transcodes map[string]*transcode // transcodes in use by type-id-a<audio>
 	probes     probeCache
+	warmups    chan struct{} // a slot per warm-up running, up to maxWarmups
 }
 
 func NewHandler(db *sql.DB) *Handler {
-	return &Handler{db: db, aniskip: aniskip.NewAniSkipClient(), transcodes: map[string]*transcode{}}
+	return &Handler{db: db, aniskip: aniskip.NewAniSkipClient(), transcodes: map[string]*transcode{},
+		warmups: make(chan struct{}, maxWarmups)}
 }
 
 // one transcode folder per media, audio track and burned in subtitle, e.g. a2 or a2-b5
 var variantRe = regexp.MustCompile(`^a(-1|\d+)(-b\d+)?$`)
+
+// warm-ups (PrepareMedia) waiting for their first segment at once, across all titles. Consumer
+// NVIDIA cards only run a few encodes together, browsing shouldn't use them all
+const maxWarmups = 2
+
+// what prepareStream set up for a play
+type preparedStream struct {
+	tc      *transcode
+	variant string
+	streams []probeStream
+	prefs   languagePreferences
+	start   float64
+}
 
 /*
 Function:	StreamMedia
@@ -52,14 +67,68 @@ Params:
   - r: http request coming from the frontend
 */
 func (h *Handler) StreamMedia(w http.ResponseWriter, r *http.Request) {
-	mediaType := chi.URLParam(r, "type")
-	mediaID, ok := utils.UUIDParam(w, r, "id")
+	p, ok := h.prepareStream(w, r)
 	if !ok {
 		return
 	}
-	filePath, ok := h.videoFile(w, mediaType, mediaID)
+
+	if err := waitUntilReady(p.tc, p.start); err != nil {
+		logger.Error("transcode %s not ready: %v", p.tc.dir, err)
+		utils.Error(w, http.StatusInternalServerError, "transcode failed to start")
+		return
+	}
+
+	writeStreamURLs(w, r, chi.URLParam(r, "type"), chi.URLParam(r, "id"), p.variant, p.tc.manifest, audioTracks(p.streams), p.prefs)
+}
+
+/*
+Function:	PrepareMedia
+Purpose:	start transcoding an episode or movie from ?start= before it's played (its details
+page is open, or it's up next), with the same tracks a play would pick, so pressing play
+finds the first segments and subtitles ready. Responds 202 straight away; a run nobody
+plays is stopped by the idle reaper
+Params:
+  - w: http response writer to respond to the front end
+  - r: http request coming from the frontend
+*/
+func (h *Handler) PrepareMedia(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.prepareStream(w, r)
 	if !ok {
 		return
+	}
+
+	select {
+	case h.warmups <- struct{}{}:
+		go func() {
+			defer func() { <-h.warmups }()
+			if err := waitUntilReady(p.tc, p.start); err != nil {
+				logger.Warn("warming up %s: %v", p.tc.dir, err)
+			}
+		}()
+	default:
+		// enough warm-ups are running, this one would only compete with them
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
+/*
+Function:	prepareStream
+Purpose:	everything a play of an episode or movie needs before waiting for ffmpeg: the file,
+its tracks, the audio and burned in subtitle to use (from ?audio=, ?burn= or the user's
+preferences) and the transcode for them. Responds with the error when it returns false
+Params:
+  - w: http response writer, for errors
+  - r: the stream or prepare request
+*/
+func (h *Handler) prepareStream(w http.ResponseWriter, r *http.Request) (preparedStream, bool) {
+	mediaType := chi.URLParam(r, "type")
+	mediaID, ok := utils.UUIDParam(w, r, "id")
+	if !ok {
+		return preparedStream{}, false
+	}
+	filePath, ok := h.videoFile(w, mediaType, mediaID)
+	if !ok {
+		return preparedStream{}, false
 	}
 
 	start, _ := strconv.ParseFloat(r.URL.Query().Get("start"), 64)
@@ -69,7 +138,7 @@ func (h *Handler) StreamMedia(w http.ResponseWriter, r *http.Request) {
 
 	probe, err := h.probes.get(filePath)
 	if utils.InternalError(w, err) {
-		return
+		return preparedStream{}, false
 	}
 	streams := probe.Streams
 	prefs := h.languagePreferences(auth.GetUser(r).UserID)
@@ -79,7 +148,7 @@ func (h *Handler) StreamMedia(w http.ResponseWriter, r *http.Request) {
 		idx, err := strconv.Atoi(requested)
 		if err != nil || !hasAudioStream(streams, idx) {
 			utils.Error(w, http.StatusBadRequest, "invalid audio track")
-			return
+			return preparedStream{}, false
 		}
 		audioIndex = idx
 	} else if audio := selectAudio(streams, prefs.Audio); audio != nil {
@@ -91,7 +160,7 @@ func (h *Handler) StreamMedia(w http.ResponseWriter, r *http.Request) {
 		idx, err := strconv.Atoi(requested)
 		if err != nil || (idx != -1 && !imageSubtitle(manifest.Subtitles, idx)) {
 			utils.Error(w, http.StatusBadRequest, "invalid subtitle track")
-			return
+			return preparedStream{}, false
 		}
 		manifest.BurnIndex = idx
 	} else if idx := defaultSubtitle(manifest.Subtitles, manifest.AudioLanguage, prefs.Subtitle); imageSubtitle(manifest.Subtitles, idx) {
@@ -107,16 +176,9 @@ func (h *Handler) StreamMedia(w http.ResponseWriter, r *http.Request) {
 
 	tc, err := h.getTranscode(key, tempDir, manifest)
 	if utils.InternalError(w, err) {
-		return
+		return preparedStream{}, false
 	}
-
-	if err := waitUntilReady(tc, start); err != nil {
-		logger.Error("transcode %s not ready: %v", key, err)
-		utils.Error(w, http.StatusInternalServerError, "transcode failed to start")
-		return
-	}
-
-	writeStreamURLs(w, r, mediaType, mediaID, variant, tc.manifest, audioTracks(streams), prefs)
+	return preparedStream{tc: tc, variant: variant, streams: streams, prefs: prefs, start: start}, true
 }
 
 /*
@@ -287,18 +349,21 @@ func (h *Handler) SignTrackURL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var exists bool
+	var filePath sql.NullString
 	err := h.db.QueryRow(
-		`SELECT EXISTS (SELECT 1 FROM music_metadata WHERE media_item_id = $1 AND file_path IS NOT NULL)`,
+		`SELECT file_path FROM music_metadata WHERE media_item_id = $1`,
 		id,
-	).Scan(&exists)
-	if utils.InternalError(w, err) {
-		return
-	}
-	if !exists {
+	).Scan(&filePath)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !filePath.Valid) {
 		utils.Error(w, http.StatusNotFound, "track not found")
 		return
 	}
+	if utils.InternalError(w, err) {
+		return
+	}
+	// a URL is signed just before it's played (or ahead, for the next track in the queue):
+	// start copying the file off the NAS now
+	cache.Disk().Local(filePath.String)
 
 	token, err := auth.GenerateMediaToken(auth.GetUser(r).UserID, auth.MediaScope{MediaType: "music", MediaID: id})
 	if utils.InternalError(w, err) {
@@ -416,6 +481,17 @@ func (h *Handler) ServeSegment(w http.ResponseWriter, r *http.Request) {
 			utils.Error(w, http.StatusNotFound, "segment not ready")
 			return
 		}
+	} else if !fileExists(filePath) {
+		// a subtitle or font still being extracted: answer as soon as it's written rather than
+		// have the player ask again later
+		if tc, ok := h.loadTranscode(key, tempDir); ok && tc.subsDone != nil {
+			select {
+			case <-tc.subsDone:
+			case <-time.After(segmentTimeout):
+			case <-r.Context().Done():
+				return
+			}
+		}
 	}
 
 	// ServeFile keeps a Content-Type that is already set
@@ -440,6 +516,8 @@ func (h *Handler) ServeTrack(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "audio/mpeg")
+	// the player reuses a track's signed URL, so playing it again comes from the browser
+	w.Header().Set("Cache-Control", "private, max-age=3600")
 	http.ServeFile(w, r, cache.Disk().Local(filePath))
 }
 

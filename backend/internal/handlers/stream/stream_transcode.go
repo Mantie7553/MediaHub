@@ -25,8 +25,9 @@ const (
 	logFile      = "transcode.log"
 
 	segmentSecs = 4
-	// segments from the start position that must exist before the player is pointed at it
-	readySegments = 3
+	// segments from the start position that must exist before the player is pointed at it. The
+	// player's requests for the ones after wait for ffmpeg, so this is just the first
+	readySegments = 1
 	readyTimeout  = 90 * time.Second
 	// how long a segment request waits for ffmpeg, under the player's 40s first-byte timeout
 	segmentTimeout = 30 * time.Second
@@ -54,6 +55,10 @@ type transcode struct {
 	runs    []*ffmpegRun // running runs, and runs that wrote to the end by themselves
 	reaping bool         // reapIdle is running
 	err     error        // a run failed and the folder was removed, the next play starts over
+
+	// closed when the subtitle and font extraction started for this transcode has finished,
+	// nil when none was started. Set before the transcode is shared, never changed after
+	subsDone chan struct{}
 }
 
 // one ffmpeg process writing segments from start onwards
@@ -100,7 +105,16 @@ func (h *Handler) getTranscode(key, dir string, manifest streamManifest) (*trans
 	}
 
 	if tc.missingSubtitles() {
-		go extractSubtitles(dir, tc.manifest)
+		// another audio track of the same file may have extracted them already
+		reuseSubtitles(dir, tc.manifest)
+	}
+	if tc.missingSubtitles() {
+		done := make(chan struct{})
+		tc.subsDone = done
+		go func() {
+			defer close(done)
+			extractSubtitles(dir, tc.manifest)
+		}()
 	}
 	h.transcodes[key] = tc
 	return tc, nil
@@ -206,6 +220,78 @@ func (tc *transcode) missingSubtitles() bool {
 		}
 	}
 	return false
+}
+
+// the variant at the end of a transcode folder's name, e.g. -a2 or -a2-b5
+var variantSuffixRe = regexp.MustCompile(`-a(-1|\d+)(-b\d+)?$`)
+
+/*
+Function:	reuseSubtitles
+Purpose:	link the subtitle and font files another variant of the same file (a different audio
+track or burned in subtitle) already extracted into this transcode folder, so switching
+tracks doesn't extract them all again. Files are copied where links aren't possible
+Params:
+  - dir: the transcode folder, named type-id-variant
+  - manifest: what the transcode contains
+*/
+func reuseSubtitles(dir string, manifest streamManifest) {
+	var files []string
+	for _, s := range manifest.Subtitles {
+		if !s.Image {
+			files = append(files, s.File)
+		}
+		if s.AssFile != "" {
+			files = append(files, s.AssFile)
+		}
+	}
+	for _, f := range manifest.Fonts {
+		files = append(files, f.File)
+	}
+	if len(files) == 0 {
+		return
+	}
+
+	base := filepath.Base(dir)
+	prefix := variantSuffixRe.ReplaceAllString(base, "")
+	if prefix == base {
+		return
+	}
+	siblings, _ := filepath.Glob(filepath.Join(filepath.Dir(dir), prefix+"-a*"))
+	for _, sibling := range siblings {
+		if sibling == dir || !variantRe.MatchString(strings.TrimPrefix(filepath.Base(sibling), prefix+"-")) {
+			continue
+		}
+		existing, ok := loadManifest(sibling)
+		if !ok || existing.Source != manifest.Source || existing.Duration != manifest.Duration {
+			continue
+		}
+		for _, name := range files {
+			src, dest := filepath.Join(sibling, name), filepath.Join(dir, name)
+			if !fileExists(src) || fileExists(dest) {
+				continue
+			}
+			if os.Link(src, dest) != nil {
+				copyFile(src, dest)
+			}
+		}
+	}
+}
+
+/*
+Function:	copyFile
+Purpose:	copy a file through a .tmp file, so a reader never finds half of it
+Params:
+  - src: the file to copy
+  - dest: where to put it
+*/
+func copyFile(src, dest string) {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return
+	}
+	if os.WriteFile(dest+".tmp", data, 0644) == nil {
+		os.Rename(dest+".tmp", dest)
+	}
 }
 
 /*

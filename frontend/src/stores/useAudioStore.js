@@ -15,6 +15,17 @@ function playOrder(length, shuffle, first) {
     return [first, ...shuffled(indexes.filter(i => i !== first))]
 }
 
+/**
+ * The track Next would play: the one after the current in play order, the first again after
+ * the last with repeat all, null when the queue ends there
+ * @param {object} state the audio store's state ({ queue, order, position, repeat })
+ */
+export function upcomingTrack({ queue, order, position, repeat }) {
+    if (position < 0 || queue.length < 2) return null
+    if (position < order.length - 1) return queue[order[position + 1]] ?? null
+    return repeat === "all" ? queue[order[0]] ?? null : null
+}
+
 // the player as it was before the page was reloaded, paused where it was left
 function restore() {
     try {

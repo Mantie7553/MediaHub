@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { subtitleMode } from "../src/utils/subtitles"
+import { subtitleMode, subtitleReady } from "../src/utils/subtitles"
 
 const ass = { url: "/subs_3.vtt", assUrl: "/subs_3.ass", burn: false }
 const srt = { url: "/subs_4.vtt", assUrl: null, burn: false }
@@ -42,5 +42,20 @@ describe("subtitleMode", () => {
     it("shows other text tracks as WebVTT", () => {
         withRenderer()
         expect(subtitleMode(srt, { assReady: true })).toBe("vtt")
+    })
+})
+
+describe("subtitleReady", () => {
+    it("is ready with no track or a burned in one", () => {
+        expect(subtitleReady(null, {}, {})).toBe(true)
+        expect(subtitleReady({ burn: true }, {}, {})).toBe(true)
+    })
+
+    it("waits for a text track's file", () => {
+        const track = { url: "/s.vtt", assUrl: "/s.ass" }
+        expect(subtitleReady(track, {}, {})).toBe(false)
+        expect(subtitleReady(track, { "/s.vtt": "blob:1" }, {})).toBe(true)
+        expect(subtitleReady(track, {}, { "/s.ass": "[Script Info]" })).toBe(true)
+        expect(subtitleReady({ url: "/s.vtt" }, { "/other.vtt": "blob:2" }, {})).toBe(false)
     })
 })
