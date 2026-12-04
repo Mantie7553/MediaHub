@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Mantie7553/MediaHub/backend/internal/clients/lrclib"
 	"github.com/Mantie7553/MediaHub/backend/internal/musicfiles"
 	"github.com/Mantie7553/MediaHub/backend/internal/platform/auth"
 	"github.com/Mantie7553/MediaHub/backend/internal/platform/cache"
@@ -59,11 +60,12 @@ const albumCover = `COALESCE(a.cover_image_url, (
 ))`
 
 type Handler struct {
-	db *sql.DB
+	db     *sql.DB
+	lyrics lyricsFinder
 }
 
 func NewHandler(db *sql.DB) *Handler {
-	return &Handler{db: db}
+	return &Handler{db: db, lyrics: lrclib.NewLRCLibClient()}
 }
 
 /*

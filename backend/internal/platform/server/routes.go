@@ -250,6 +250,7 @@ func (s *Server) routes() {
 			r.Get("/music/recommended", musicHandler.GetRecommended)
 			r.Get("/music/artists", musicHandler.GetArtists)
 			r.Post("/music/{id}/plays", musicHandler.RecordPlay)
+			r.Get("/music/{id}/lyrics", musicHandler.GetLyrics)
 
 			// List Handler endpoints
 			r.Get("/light-novels/{id}/volumes/{volumeId}/content", mediaHandler.ServeVolume)

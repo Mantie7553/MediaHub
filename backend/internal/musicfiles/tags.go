@@ -48,6 +48,48 @@ func ReadTags(trackPath string) (Tags, bool) {
 	}, true
 }
 
+/*
+Function:	ReadLyrics
+Purpose:	the lyrics saved in a track's tags, "" when it has none or can't be read
+Params:
+  - trackPath: the mp3 to read
+*/
+func ReadLyrics(trackPath string) string {
+	f, err := os.Open(trackPath)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+
+	meta, err := tag.ReadFrom(f)
+	if err != nil {
+		return ""
+	}
+	if lyrics := clean(meta.Lyrics()); lyrics != "" {
+		return lyrics
+	}
+	// ffmpeg (and taggers built on it) save lyrics as a user-defined text frame instead
+	for name, value := range meta.Raw() {
+		frame, ok := value.(*tag.Comm)
+		if !ok || !strings.HasPrefix(name, "TXXX") {
+			continue
+		}
+		if isLyricsField(frame.Description) {
+			if lyrics := clean(frame.Text); lyrics != "" {
+				return lyrics
+			}
+		}
+	}
+	return ""
+}
+
+// a TXXX description that holds lyrics: "LYRICS", "UNSYNCEDLYRICS", or what ffmpeg writes for
+// lyrics, "USLT" or "lyrics-eng"
+func isLyricsField(description string) bool {
+	d := strings.ToLower(clean(description))
+	return d == "lyrics" || d == "unsyncedlyrics" || d == "uslt" || strings.HasPrefix(d, "lyrics-")
+}
+
 // clean trims a tag, dropping the NUL padding some taggers leave
 func clean(s string) string {
 	return strings.TrimSpace(strings.Trim(s, "\x00"))

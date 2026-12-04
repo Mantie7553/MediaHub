@@ -55,6 +55,7 @@ func TestReadTagsAndDuration(t *testing.T) {
 	out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
 		"-metadata", "title=Sparkle", "-metadata", "artist=RADWIMPS", "-metadata", "album=Your Name",
 		"-metadata", "track=4/27", "-metadata", "date=2016", "-metadata", "genre=J-Rock; Soundtrack",
+		"-metadata", "lyrics=Line one\nLine two",
 		"-id3v2_version", "3", path).CombinedOutput()
 	if err != nil {
 		t.Fatalf("ffmpeg: %v %s", err, out)
@@ -70,6 +71,12 @@ func TestReadTagsAndDuration(t *testing.T) {
 	}
 	if d := Duration(path); d != 3 {
 		t.Errorf("Duration = %d, want 3", d)
+	}
+	if l := ReadLyrics(path); l != "Line one\nLine two" {
+		t.Errorf("ReadLyrics = %q", l)
+	}
+	if l := ReadLyrics(filepath.Join(t.TempDir(), "missing.mp3")); l != "" {
+		t.Errorf("ReadLyrics of a missing file = %q", l)
 	}
 	if _, ok := ReadTags(filepath.Join(t.TempDir(), "missing.mp3")); ok {
 		t.Error("a missing file read as tagged")

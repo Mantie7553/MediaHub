@@ -322,6 +322,13 @@ func TestRecordPlayNeedsSignIn(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("POST /api/music/{id}/plays without a token: status = %d, want 401", rec.Code)
 	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/music/6f1c2b9e-1d2a-4b3c-8d4e-5f6a7b8c9d0e/lyrics", nil)
+	rec = httptest.NewRecorder()
+	s.router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("GET /api/music/{id}/lyrics without a token: status = %d, want 401", rec.Code)
+	}
 }
 
 func TestFeaturingRoutes(t *testing.T) {
