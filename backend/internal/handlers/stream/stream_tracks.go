@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -22,19 +21,13 @@ const (
 	subtitlesOff = "off"
 )
 
-// subtitle codecs ffmpeg can turn into WebVTT
+// text subtitle codecs libass can draw into the video
 var textSubtitleCodecs = map[string]bool{
 	"ass": true, "ssa": true, "subrip": true, "srt": true,
 	"mov_text": true, "webvtt": true, "text": true,
 }
 
-// subtitle codecs kept as they are for rendering in the browser, with their styling and positions
-var assSubtitleCodecs = map[string]bool{"ass": true, "ssa": true}
-
-// font files an ASS track can use, by extension
-var fontExtensions = map[string]bool{".ttf": true, ".otf": true, ".ttc": true, ".woff": true, ".woff2": true}
-
-// image based subtitles, which can't become WebVTT but can be burned into the video
+// image based subtitles, laid over the video as they are
 var imageSubtitleCodecs = map[string]bool{
 	"hdmv_pgs_subtitle": true, "dvd_subtitle": true, "dvb_subtitle": true,
 }
@@ -188,29 +181,27 @@ func selectAudio(streams []probeStream, preferred string) *probeStream {
 
 /*
 Function:	subtitleTracks
-Purpose:	the subtitle tracks the player can show, text ones to extract and image ones to burn
-in, with what's needed to choose a default later
+Purpose:	the subtitle tracks the player can offer, all burned into the video when chosen, with
+what's needed to choose a default later
 Params:
   - streams: the file's streams from ffprobe
 */
 func subtitleTracks(streams []probeStream) []subtitleTrack {
 	tracks := []subtitleTrack{}
+	// libass picks a track by its place among every subtitle stream, usable or not
+	subIndex := -1
 	for _, s := range streams {
-		image := imageSubtitleCodecs[s.CodecName]
-		if s.CodecType != "subtitle" || (!textSubtitleCodecs[s.CodecName] && !image) {
+		if s.CodecType != "subtitle" {
 			continue
 		}
-		file, assFile := "", ""
-		if !image {
-			file = fmt.Sprintf("subs_%d.vtt", s.Index)
-		}
-		if assSubtitleCodecs[s.CodecName] {
-			assFile = fmt.Sprintf("subs_%d.ass", s.Index)
+		subIndex++
+		image := imageSubtitleCodecs[s.CodecName]
+		if !textSubtitleCodecs[s.CodecName] && !image {
+			continue
 		}
 		tracks = append(tracks, subtitleTrack{
 			Index:       s.Index,
-			File:        file,
-			AssFile:     assFile,
+			SubIndex:    subIndex,
 			Image:       image,
 			Language:    s.Tags.Language,
 			Label:       trackLabel(s),
@@ -223,49 +214,13 @@ func subtitleTracks(streams []probeStream) []subtitleTrack {
 }
 
 /*
-Function:	fontFiles
-Purpose:	the fonts attached to a file, which ASS subtitles are styled with. Only extracted
-when there is an ASS track to use them
-Params:
-  - streams: the file's streams from ffprobe
-  - subs: the file's subtitle tracks
-*/
-func fontFiles(streams []probeStream, subs []subtitleTrack) []fontFile {
-	fonts := []fontFile{}
-	hasASS := false
-	for _, s := range subs {
-		hasASS = hasASS || s.AssFile != ""
-	}
-	if !hasASS {
-		return fonts
-	}
-
-	for _, s := range streams {
-		if s.CodecType != "attachment" {
-			continue
-		}
-		ext := strings.ToLower(filepath.Ext(s.Tags.Filename))
-		if !fontExtensions[ext] {
-			// a font with an odd name: the renderer reads the format from the file itself
-			mime := strings.ToLower(s.Tags.Mimetype)
-			if !strings.Contains(mime, "font") && !strings.Contains(mime, "opentype") {
-				continue
-			}
-			ext = ".ttf"
-		}
-		fonts = append(fonts, fontFile{Index: s.Index, File: fmt.Sprintf("font_%d%s", s.Index, ext)})
-	}
-	return fonts
-}
-
-/*
 Function:	buildManifest
 Purpose:	what a transcode with this audio track and burned in subtitle contains
 Params:
   - filePath: the source file
   - probe: the file's streams and length from ffprobe
   - audioIndex: the chosen audio stream, -1 for none
-  - burnIndex: the image subtitle to burn in, -1 for none
+  - burnIndex: the subtitle to burn in, -1 for none
 */
 func buildManifest(filePath string, probe probeResult, audioIndex, burnIndex int) streamManifest {
 	manifest := streamManifest{
@@ -275,7 +230,6 @@ func buildManifest(filePath string, probe probeResult, audioIndex, burnIndex int
 		BurnIndex:  burnIndex,
 		Subtitles:  subtitleTracks(probe.Streams),
 	}
-	manifest.Fonts = fontFiles(probe.Streams, manifest.Subtitles)
 	for _, s := range probe.Streams {
 		if s.CodecType == "video" && manifest.VideoCodec == "" {
 			manifest.VideoCodec = s.CodecName
@@ -288,19 +242,19 @@ func buildManifest(filePath string, probe probeResult, audioIndex, burnIndex int
 }
 
 /*
-Function:	imageSubtitle
-Purpose:	whether index is an image subtitle track that can be burned in
+Function:	findSubtitle
+Purpose:	the subtitle track with this stream index, if the file has one the player can use
 Params:
   - tracks: the subtitle tracks
   - index: the stream index
 */
-func imageSubtitle(tracks []subtitleTrack, index int) bool {
+func findSubtitle(tracks []subtitleTrack, index int) (subtitleTrack, bool) {
 	for _, t := range tracks {
-		if t.Index == index && t.Image {
-			return true
+		if t.Index == index {
+			return t, true
 		}
 	}
-	return false
+	return subtitleTrack{}, false
 }
 
 /*
@@ -318,8 +272,8 @@ func matchesLanguage(language, preferred string) bool {
 Function:	defaultSubtitle
 Purpose:	pick the subtitle track to show. If the audio is already in the preferred subtitle
 language only a signs/songs track is shown, otherwise full dialogue, avoiding
-signs-only, SDH and dubtitle tracks. Text beats an image track, which has to be
-burned in. Returns the stream index, or -1 for none
+signs-only, SDH and dubtitle tracks. Text beats an image track, as libass draws it
+sharp and styled at any size. Returns the stream index, or -1 for none
 Params:
   - tracks: the subtitle tracks
   - audioLanguage: language of the chosen audio track

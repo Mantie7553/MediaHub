@@ -43,55 +43,13 @@ export function seekFraction(clientX, rect) {
 }
 
 /**
- * Where the picture of an object-contain video sits in its box
- * @param {{ width: number, height: number }} box the video element's size
- * @param {number} videoWidth the picture's own width, 0 before it's known
- * @param {number} videoHeight the picture's own height
- * @returns { left, top, width, height }, the whole box until the picture's size is known
+ * Whether to play the stream with the browser's own HLS player instead of hls.js: in Safari
+ * (iPhone, iPad, Mac), where only its own player can be sent to a TV with AirPlay. hls.js there
+ * uses ManagedMediaSource, which turns AirPlay off. Chrome plays HLS itself too nowadays, but
+ * stays on hls.js, whose loading and errors the player handles better
+ * @param {HTMLVideoElement} video the player's video
+ * @param {Window} win the window, given in tests
  */
-export function pictureRect(box, videoWidth, videoHeight) {
-    if (!(videoWidth > 0 && videoHeight > 0 && box.width > 0 && box.height > 0)) {
-        return { left: 0, top: 0, width: box.width, height: box.height }
-    }
-    const scale = Math.min(box.width / videoWidth, box.height / videoHeight)
-    const width = videoWidth * scale
-    const height = videoHeight * scale
-    return { left: (box.width - width) / 2, top: (box.height - height) / 2, width, height }
-}
-
-/**
- * How far the subtitles move up to stay clear of the bottom controls: as far as the controls
- * reach into the picture, nothing when the black band under the picture fits them
- * @param {number} barHeight the bottom controls' height
- * @param {{ width: number, height: number }} box the video element's size
- * @param {number} videoWidth the picture's own width
- * @param {number} videoHeight the picture's own height
- * @returns pixels to move them up
- */
-export function subtitleLift(barHeight, box, videoWidth, videoHeight) {
-    const picture = pictureRect(box, videoWidth, videoHeight)
-    const below = box.height - picture.top - picture.height
-    return Math.max(0, barHeight - below)
-}
-
-// the WebVTT tags kept for styling, everything else (classes, voices, timestamps) is dropped
-const KEPT_TAGS = /^<(\/?)(i|b|u)(?:\.[^>]*)?>$/
-const ENTITY = /&(?!(?:amp|lt|gt|nbsp|lrm|rlm|quot|#\d+|#x[\da-f]+);)/gi
-
-/**
- * A WebVTT cue's text as HTML to show: italics, bold and underline, nothing else
- * @param {string} text the cue's text
- * @returns the HTML
- */
-export function cueHtml(text) {
-    return (text ?? "")
-        .split(/(<[^>]*>)/)
-        .map(part => {
-            if (part.startsWith("<")) {
-                const tag = part.match(KEPT_TAGS)
-                return tag ? `<${tag[1]}${tag[2]}>` : ""
-            }
-            return part.replace(ENTITY, "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\n", "<br>")
-        })
-        .join("")
+export function prefersNativeHls(video, win = window) {
+    return !!win.WebKitPlaybackTargetAvailabilityEvent && !!video?.canPlayType("application/vnd.apple.mpegurl")
 }

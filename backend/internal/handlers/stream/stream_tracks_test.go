@@ -134,62 +134,34 @@ func TestTrackSelection(t *testing.T) {
 	}
 }
 
-func TestSubtitleTracksImageFormatsAreBurnOnly(t *testing.T) {
+func TestSubtitleTracks(t *testing.T) {
 	tracks := subtitleTracks(durarara)
 	if len(tracks) != 2 || tracks[0].Index != 3 || tracks[1].Index != 4 {
 		t.Fatalf("tracks = %+v, want the ASS and PGS tracks", tracks)
 	}
-	if tracks[0].Image || tracks[0].File != "subs_3.vtt" || tracks[0].AssFile != "subs_3.ass" {
-		t.Errorf("ASS track = %+v, want WebVTT and ASS files", tracks[0])
+	if tracks[0].Image || tracks[0].SubIndex != 0 {
+		t.Errorf("ASS track = %+v, want text, first subtitle stream", tracks[0])
 	}
-	if !tracks[1].Image || tracks[1].File != "" || tracks[1].AssFile != "" {
-		t.Errorf("PGS track = %+v, want burn only with no file", tracks[1])
-	}
-	if srt := subtitleTracks(englishMovie); srt[0].AssFile != "" {
-		t.Errorf("SRT track kept as ASS: %+v", srt[0])
-	}
-	if !imageSubtitle(tracks, 4) || imageSubtitle(tracks, 3) || imageSubtitle(tracks, 1) {
-		t.Error("imageSubtitle wrong")
+	if !tracks[1].Image || tracks[1].SubIndex != 1 {
+		t.Errorf("PGS track = %+v, want image, second subtitle stream", tracks[1])
 	}
 
-	other := subtitleTracks([]probeStream{s(2, "subtitle", "eia_608", "eng", "", 0, 0)})
-	if len(other) != 0 {
-		t.Errorf("unsupported codec listed: %+v", other)
-	}
-}
-
-// attachment builds an attached file stream
-func attachment(index int, codec, filename, mimetype string) probeStream {
-	p := s(index, "attachment", codec, "", "", 0, 0)
-	p.Tags.Filename = filename
-	p.Tags.Mimetype = mimetype
-	return p
-}
-
-func TestFontFiles(t *testing.T) {
-	streams := append([]probeStream{}, chainsawMan...)
-	streams = append(streams,
-		attachment(5, "ttf", "Gandhi Sans.TTF", "application/x-truetype-font"),
-		attachment(6, "otf", "font", "application/vnd.ms-opentype"),
-		attachment(7, "", "cover.jpg", "image/jpeg"),
-		attachment(8, "ttf", "../../evil.woff2", "font/woff2"),
-	)
-	fonts := fontFiles(streams, subtitleTracks(streams))
-	want := []fontFile{{5, "font_5.ttf"}, {6, "font_6.ttf"}, {8, "font_8.woff2"}}
-	if len(fonts) != len(want) {
-		t.Fatalf("fonts = %+v, want %+v", fonts, want)
-	}
-	for i := range want {
-		if fonts[i] != want[i] {
-			t.Errorf("font %d = %+v, want %+v", i, fonts[i], want[i])
-		}
+	// libass counts every subtitle stream, including ones the player can't offer
+	mixed := subtitleTracks([]probeStream{
+		s(0, "video", "h264", "", "", 1, 0),
+		s(1, "subtitle", "eia_608", "eng", "", 0, 0),
+		s(2, "audio", "aac", "jpn", "", 1, 0),
+		s(3, "subtitle", "subrip", "eng", "", 0, 0),
+	})
+	if len(mixed) != 1 || mixed[0].Index != 3 || mixed[0].SubIndex != 1 {
+		t.Errorf("tracks = %+v, want only the SRT track as subtitle stream 1", mixed)
 	}
 
-	// no ASS track to use them
-	withSRT := append([]probeStream{}, englishMovie...)
-	withSRT = append(withSRT, attachment(4, "ttf", "a.ttf", "font/ttf"))
-	if got := fontFiles(withSRT, subtitleTracks(withSRT)); len(got) != 0 {
-		t.Errorf("fonts extracted without an ASS track: %+v", got)
+	if got, ok := findSubtitle(tracks, 3); !ok || got.Index != 3 {
+		t.Errorf("findSubtitle(3) = %+v, %v", got, ok)
+	}
+	if _, ok := findSubtitle(tracks, 1); ok {
+		t.Error("findSubtitle found the audio stream")
 	}
 }
 

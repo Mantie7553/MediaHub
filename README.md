@@ -19,7 +19,7 @@ This is my attempt at a self hosted media platform. It curates a library of Anim
 | **Prowlarr** | Manages the indexers Sonarr and Radarr search |
 | **qBittorrent** | Download client for Sonarr and Radarr (no seeding) |
 | **yt-dlp** | Downloads Music |
-| **ffmpeg** | Transcodes video for streaming and extracts subtitles |
+| **ffmpeg** | Transcodes video for streaming, with subtitles burned in |
 | **PostgreSQL** | Database |
 | **Caddy** | Serves the web app and proxies the API |
 | **Cloudflare Tunnel** | Optional remote access without opening ports |

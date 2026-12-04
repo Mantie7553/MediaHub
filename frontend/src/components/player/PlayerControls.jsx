@@ -1,4 +1,4 @@
-import { Maximize, Minimize, Pause, PictureInPicture2, Play, RotateCcw, RotateCw, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from "lucide-react"
+import { Airplay, Maximize, Minimize, Pause, PictureInPicture2, Play, RotateCcw, RotateCw, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from "lucide-react"
 import Format from "../../utils/format"
 
 const BUTTON = "btn btn-ghost btn-sm btn-square text-white hover:bg-white/10 border-0"
@@ -9,12 +9,13 @@ const BUTTON = "btn btn-ghost btn-sm btn-square text-white hover:bg-white/10 bor
  * @param {object} video what the video is doing, from useVideoState
  * @param {number} skipSecs how far the skip buttons go
  * @param {object} actions { togglePlay, skip(secs), prev, next, toggleMute, setVolume(0-1),
- *  toggleFullscreen, togglePictureInPicture }, prev/next null when there's no such episode
+ *  toggleFullscreen, togglePictureInPicture, airPlay }, prev/next null when there's no such episode
  * @param {boolean} hasEpisodes playing an episode of a list, so the episode buttons show
  * @param {boolean} fullscreen the player is fullscreen
+ * @param {object} airPlay { available, casting } from useAirPlay
  * @param {any} children more buttons before Fullscreen, like the settings menu
  */
-export default function PlayerControls({ video, skipSecs, actions, hasEpisodes, fullscreen, children }) {
+export default function PlayerControls({ video, skipSecs, actions, hasEpisodes, fullscreen, airPlay, children }) {
     const VolumeIcon = video.muted || video.volume === 0 ? VolumeX : video.volume < 0.5 ? Volume1 : Volume2
 
     return <div className="flex items-center gap-1 sm:gap-1.5">
@@ -41,7 +42,8 @@ export default function PlayerControls({ video, skipSecs, actions, hasEpisodes, 
             {Format.duration(video.currentTime)} <span className="text-white/40">/ {Format.duration(video.duration)}</span>
         </span>
         <div className="flex-1"></div>
-        <div className="group/volume hidden sm:flex pointer-coarse:hidden items-center">
+        {/* the TV's own volume is used while playing on it */}
+        {!airPlay?.casting && <div className="group/volume hidden sm:flex pointer-coarse:hidden items-center">
             <input
                 type="range"
                 min={0}
@@ -55,12 +57,15 @@ export default function PlayerControls({ video, skipSecs, actions, hasEpisodes, 
             <button className={BUTTON} onClick={actions.toggleMute} aria-label={video.muted ? "Unmute" : "Mute"}>
                 <VolumeIcon size={18}/>
             </button>
-        </div>
+        </div>}
         {children}
-        {/* touch devices only: on a computer the small window has no use, and Chrome and Edge show no
-            subtitles in it */}
-        {typeof document !== "undefined" && document.pictureInPictureEnabled && (
-            <button className={`${BUTTON} hidden pointer-coarse:inline-flex`} onClick={actions.togglePictureInPicture} aria-label="Picture in picture">
+        {airPlay?.available && (
+            <button className={`${BUTTON} ${airPlay.casting ? "text-primary" : ""}`} onClick={actions.airPlay} aria-label={airPlay.casting ? "Playing with AirPlay" : "AirPlay"}>
+                <Airplay size={18}/>
+            </button>
+        )}
+        {typeof document !== "undefined" && document.pictureInPictureEnabled && !airPlay?.casting && (
+            <button className={BUTTON} onClick={actions.togglePictureInPicture} aria-label="Picture in picture">
                 <PictureInPicture2 size={18}/>
             </button>
         )}
