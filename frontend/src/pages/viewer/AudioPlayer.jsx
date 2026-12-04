@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react"
-import { Play, Pause, X, Music, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Volume2, VolumeX } from "lucide-react"
-import useAudioStore, { REPEAT_LABELS, upcomingTrack } from "../../stores/useAudioStore"
+import { X, Music } from "lucide-react"
+import useAudioStore, { upcomingTrack } from "../../stores/useAudioStore"
 import useSidebarStore from "../../stores/useSidebarStore"
 import api from "../../services/api"
-import { Link, useLocation } from "react-router-dom"
+import { useLocation } from "react-router-dom"
 import { readStored, writeStored } from "../../utils/storage"
 import { keyForFocused } from "../../utils/keys"
 import { trackListening } from "../../utils/playCount"
 import Format from "../../utils/format"
+import { AudioSeekBar, TransportControls, VolumeControl } from "../../components/player/AudioControls"
+import NowPlayingSheet from "../../components/player/NowPlayingSheet"
 
 // how far into a track Previous restarts it instead of going back a track
 const RESTART_AFTER_SECS = 3
@@ -21,16 +23,6 @@ const SIGNED_FOR_MS = 30 * 60 * 1000
 // the lock screen actions the bar registers, cleared again when it hides
 const MEDIA_ACTIONS = ["play", "pause", "previoustrack", "nexttrack", "seekto", "seekbackward", "seekforward"]
 
-// the cover and title, a link to the page the music is playing from when there is one
-function TrackInfo({ source, title, children }) {
-    const className = "flex items-center gap-3 min-w-0 flex-1 sm:flex-none sm:w-64"
-    if (!source) return <div className={className}>{children}</div>
-    return <Link to={source} aria-label={`${title}, go to where it's playing from`}
-        className={`${className} -m-1.5 p-1.5 rounded-field hover:bg-white/5 active:bg-white/10 transition-colors`}>
-        {children}
-    </Link>
-}
-
 export default function AudioPlayer() {
     const { currentTrack, isPlaying, pause, resume, stop, queue, shuffle, repeat, toggleShuffle, cycleRepeat, source } = useAudioStore()
     // the bar starts where the sidebar ends
@@ -41,6 +33,7 @@ export default function AudioPlayer() {
     const inLayout = !pathname.startsWith("/watch/") && !pathname.endsWith("/read") && !onLogin
     const audioRef = useRef(null)
     const barRef = useRef(null)
+    const sheetRef = useRef(null)
     const visible = currentTrack !== null
 
     // --player-h is the bar's height (0px when hidden), pages pad their bottoms by it
@@ -203,6 +196,11 @@ export default function AudioPlayer() {
         loadTrack(currentTrack.id, resumeAt)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a different track loads, not a new copy of the same one
     }, [currentTrack?.id, onLogin])
+
+    // the now-playing sheet closes when the page changes, like following its album link
+    useEffect(() => {
+        sheetRef.current?.close()
+    }, [pathname])
 
     // signed out (or the session ran out): the bar hides and the music stops, the queue waits
     // for signing back in
@@ -402,9 +400,14 @@ export default function AudioPlayer() {
     const dragging = dragFraction !== null
     const shownTime = dragging ? dragFraction * duration : progress
     const pct = duration ? (shownTime / duration) * 100 : 0
-    const hasQueue = queue.length > 1
-    const RepeatIcon = repeat === "one" ? Repeat1 : Repeat
-    const repeatLabel = REPEAT_LABELS[repeat]
+    const onCoverError = () => setFailedCovers(failed => new Set(failed).add(cover))
+    // shared by the bar and the now-playing sheet
+    const transport = {
+        isPlaying, hasQueue: queue.length > 1, shuffle, repeat,
+        onTogglePlay: togglePlay, onPrev: handlePrev, onNext: handleNext, onToggleShuffle: toggleShuffle, onCycleRepeat: cycleRepeat,
+    }
+    const seek = { seekBarProps, shownTime, duration, dragging }
+    const volumeProps = { volume, muted, onChange: changeVolume, onToggleMute: toggleMute }
 
     return <>
         <audio
@@ -431,10 +434,12 @@ export default function AudioPlayer() {
             </div>
 
             <div className="flex items-center gap-3 sm:gap-4 px-3 sm:px-4 py-2">
-                {/* Track Info: opens the album or playlist it's playing from */}
-                <TrackInfo source={source} title={currentTrack.title}>
+                {/* Track Info: opens the now-playing sheet */}
+                <button type="button" onClick={() => sheetRef.current?.showModal()}
+                    aria-label={`${currentTrack.title}, open now playing`} aria-haspopup="dialog"
+                    className="flex items-center gap-3 min-w-0 flex-1 sm:flex-none sm:w-64 -m-1.5 p-1.5 text-left rounded-field hover:bg-white/5 active:bg-white/10 transition-colors cursor-pointer">
                     {cover ? (
-                        <img src={cover} alt="" onError={() => setFailedCovers(failed => new Set(failed).add(cover))}
+                        <img src={cover} alt="" onError={onCoverError}
                             className="size-11 shrink-0 rounded-lg object-cover shadow-card" />
                     ) : (
                         <div className="size-11 rounded-lg bg-base-200 flex items-center justify-center shrink-0">
@@ -445,63 +450,18 @@ export default function AudioPlayer() {
                         <p className="text-sm font-medium truncate">{currentTrack.title}</p>
                         <p className="text-xs text-base-content/60 truncate">{currentTrack.artist}</p>
                     </div>
-                </TrackInfo>
+                </button>
 
                 {/* Controls */}
                 <div className="sm:flex-1 flex flex-col items-center gap-1">
-                    <div className="flex items-center gap-1 sm:gap-3">
-                        {hasQueue && (
-                            <button className={`hidden sm:inline-flex btn btn-ghost btn-sm btn-circle ${shuffle ? "text-primary" : "text-base-content/60"}`}
-                                onClick={toggleShuffle} aria-label={shuffle ? "Turn shuffle off" : "Shuffle"} aria-pressed={shuffle}>
-                                <Shuffle size={16} />
-                            </button>
-                        )}
-                        {hasQueue && (
-                            <button className="btn btn-ghost btn-sm btn-circle" onClick={handlePrev} aria-label="Previous track">
-                                <SkipBack size={16} />
-                            </button>
-                        )}
-                        <button className="btn btn-circle btn-primary shadow-glow"
-                            onClick={togglePlay}
-                            aria-label={isPlaying ? "Pause" : "Play"}>
-                            {isPlaying ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" className="ml-0.5" />}
-                        </button>
-                        {hasQueue && (
-                            <button className="btn btn-ghost btn-sm btn-circle" onClick={handleNext} aria-label="Next track">
-                                <SkipForward size={16} />
-                            </button>
-                        )}
-                        <button className={`hidden sm:inline-flex btn btn-ghost btn-sm btn-circle ${repeat !== "off" ? "text-primary" : "text-base-content/60"}`}
-                            onClick={cycleRepeat} aria-label={repeatLabel} aria-pressed={repeat !== "off"}>
-                            <RepeatIcon size={16} />
-                        </button>
-                    </div>
-
-                    {/* Progress Bar */}
-                    <div className="hidden sm:flex items-center gap-2 w-full max-w-lg">
-                        <span className="text-xs text-base-content/50 w-10 text-right tabular-nums">{Format.duration(shownTime)}</span>
-                        <div {...seekBarProps}
-                            className="group/seek flex-1 py-1.5 cursor-pointer touch-none outline-none rounded-full focus-visible:ring-2 focus-visible:ring-primary/60">
-                            <div className={`${dragging ? "h-1.5" : "h-1"} group-hover/seek:h-1.5 transition-all bg-white/15 rounded-full`}>
-                                <div className="relative h-full bg-primary rounded-full" style={{ width: `${pct}%` }}>
-                                    <div className={`absolute right-0 top-1/2 size-3 -translate-y-1/2 translate-x-1/2 rounded-full bg-primary shadow transition-opacity
-                                        ${dragging ? "opacity-100" : "opacity-0 group-hover/seek:opacity-100 group-focus-visible/seek:opacity-100"}`}/>
-                                </div>
-                            </div>
-                        </div>
-                        <span className="text-xs text-base-content/50 w-10 tabular-nums">{Format.duration(duration)}</span>
+                    <TransportControls {...transport} />
+                    <div className="hidden sm:block w-full max-w-lg">
+                        <AudioSeekBar {...seek} />
                     </div>
                 </div>
 
                 {/* Volume: phones use their own buttons */}
-                <div className="hidden md:flex items-center gap-1 w-36">
-                    <button className="btn btn-ghost btn-sm btn-circle text-base-content/60" onClick={toggleMute} aria-label={muted ? "Unmute" : "Mute"}>
-                        {muted || volume === 0 ? <VolumeX size={16} /> : <Volume2 size={16} />}
-                    </button>
-                    <input type="range" min={0} max={1} step={0.01} value={muted ? 0 : volume}
-                        onChange={e => changeVolume(Number(e.target.value))}
-                        className="range range-primary range-xs flex-1" aria-label="Volume" />
-                </div>
+                <VolumeControl {...volumeProps} className="hidden md:flex w-36" />
 
                 {/* Close */}
                 <button className="btn btn-ghost btn-sm btn-circle" onClick={stop} aria-label="Close player">
@@ -509,5 +469,8 @@ export default function AudioPlayer() {
                 </button>
             </div>
         </div>
+        <NowPlayingSheet dialogRef={sheetRef} track={currentTrack} cover={cover} onCoverError={onCoverError}
+            source={source} progress={progress} onSeek={seekTo}
+            transport={transport} seek={seek} volume={volumeProps} />
     </>
 }
