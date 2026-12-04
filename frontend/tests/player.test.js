@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { bufferedEnd, cueHtml, pictureRect, seekFraction, segmentMarks, subtitleLift } from "../src/utils/player"
+import { bufferedEnd, prefersNativeHls, seekFraction, segmentMarks } from "../src/utils/player"
 
 function ranges(...pairs) {
     return { length: pairs.length, start: i => pairs[i][0], end: i => pairs[i][1] }
@@ -50,44 +50,18 @@ describe("seek fraction", () => {
     })
 })
 
-describe("picture rect", () => {
-    it("letterboxes a wide video in a tall box", () => {
-        expect(pictureRect({ width: 400, height: 800 }, 1920, 1080)).toEqual({ left: 0, top: 287.5, width: 400, height: 225 })
-    })
-    it("pillarboxes a narrow video in a wide box", () => {
-        expect(pictureRect({ width: 1000, height: 300 }, 400, 300)).toEqual({ left: 300, top: 0, width: 400, height: 300 })
-    })
-    it("is the whole box before the video's size is known", () => {
-        expect(pictureRect({ width: 800, height: 450 }, 0, 0)).toEqual({ left: 0, top: 0, width: 800, height: 450 })
-    })
-})
+describe("prefers native HLS", () => {
+    const video = hls => ({ canPlayType: type => (type === "application/vnd.apple.mpegurl" ? hls : "") })
+    const safari = { WebKitPlaybackTargetAvailabilityEvent: class {} }
 
-describe("subtitle lift", () => {
-    it("is the controls' height when the picture fills the box", () => {
-        expect(subtitleLift(96, { width: 1920, height: 1080 }, 1920, 1080)).toBe(96)
+    it("uses Safari's own player where AirPlay is offered", () => {
+        expect(prefersNativeHls(video("maybe"), safari)).toBe(true)
     })
-    it("is nothing when the band under the picture fits the controls", () => {
-        expect(subtitleLift(96, { width: 400, height: 800 }, 1920, 1080)).toBe(0)
+    it("leaves browsers without AirPlay on hls.js, even when they play HLS themselves", () => {
+        expect(prefersNativeHls(video("maybe"), {})).toBe(false)
     })
-    it("is the part of the controls over the picture", () => {
-        expect(subtitleLift(96, { width: 1920, height: 1160 }, 1920, 1080)).toBe(56)
-    })
-})
-
-describe("cue html", () => {
-    it("keeps italics, bold and underline", () => {
-        expect(cueHtml("<i>Hello</i> <b.loud>there</b> <u>you</u>")).toBe("<i>Hello</i> <b>there</b> <u>you</u>")
-    })
-    it("drops other tags", () => {
-        expect(cueHtml("<v Roger>Hi <c.yellow>there</c><00:01.000>!")).toBe("Hi there!")
-        expect(cueHtml("<script>alert(1)</script><img src=x onerror=alert(1)>")).toBe("alert(1)")
-    })
-    it("keeps entities and escapes the rest", () => {
-        expect(cueHtml("Tom &amp; Jerry & friends")).toBe("Tom &amp; Jerry &amp; friends")
-        expect(cueHtml("3 < 4")).toBe("3 &lt; 4")
-        expect(cueHtml("5 > 2")).toBe("5 &gt; 2")
-    })
-    it("breaks lines", () => {
-        expect(cueHtml("one\ntwo")).toBe("one<br>two")
+    it("needs the browser to play HLS", () => {
+        expect(prefersNativeHls(video(""), safari)).toBe(false)
+        expect(prefersNativeHls(null, safari)).toBe(false)
     })
 })

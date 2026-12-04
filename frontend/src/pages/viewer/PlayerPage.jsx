@@ -8,17 +8,15 @@ import { exitViewer, switchViewer } from "../../utils/navigation"
 import { keyForFocused } from "../../utils/keys"
 import useDocumentTitle from "../../hooks/useDocumentTitle"
 import useApi from "../../hooks/useApi"
-import useAssRenderer from "../../hooks/useAssRenderer"
-import { subtitleMode, subtitleReady } from "../../utils/subtitles"
 import { prepareStream } from "../../services/mediaService"
 import { watchedBetween } from "../../utils/watchTime"
-import { pictureRect, subtitleLift } from "../../utils/player"
+import { prefersNativeHls } from "../../utils/player"
 import useVideoState from "../../hooks/useVideoState"
 import usePlayerChrome from "../../hooks/usePlayerChrome"
+import useAirPlay from "../../hooks/useAirPlay"
 import SeekBar from "../../components/player/SeekBar"
 import PlayerControls, { CenterControls } from "../../components/player/PlayerControls"
-import SubtitleOverlay from "../../components/player/SubtitleOverlay"
-import { ArrowLeft, FastForward, Settings, X } from "lucide-react"
+import { Airplay, ArrowLeft, FastForward, Settings, X } from "lucide-react"
 
 // how long the next episode waits after one ends, and how far the arrow keys and skip buttons go
 const UP_NEXT_SECS = 5
@@ -29,8 +27,6 @@ const SKIP_TO_END_SECS = 2
 // what the skip button and the auto skip message call each part
 const SKIP_NAMES = { op: "opening", ed: "ending", recap: "recap", preview: "preview" }
 const NO_SEGMENTS = []
-// how long a first play waits for the chosen subtitles before playing without them
-const SUBTITLE_WAIT_MS = 10000
 // how close to the end the next episode starts transcoding, so it starts straight away
 const PREPARE_NEXT_SECS = 120
 
@@ -43,22 +39,11 @@ export default function PlayerPage() {
     const [playlistUrl, setPlaylistUrl] = useState(null);
     // [{ index, label, language, selected }]
     const [audioTracks, setAudioTracks] = useState([]);
-    // [{ index, url, assUrl, burn, label, language }], url is null for image tracks that can
-    // only be burned in, assUrl is set for ASS tracks that can be shown with their styling
+    // [{ index, label, language }], each burned into the video by the server when chosen, so
+    // they show wherever the video goes: fullscreen on an iPhone, picture in picture, a TV
     const [subtitles, setSubtitles] = useState([]);
-    // subtitle url -> downloaded file (object URL) once it exists
-    const [subtitleFiles, setSubtitleFiles] = useState({});
-    // ASS url -> the file's text once downloaded, and the ones the renderer failed on
-    const [assFiles, setAssFiles] = useState({});
-    const [assFailed, setAssFailed] = useState({});
-    // URLs of the fonts attached to the video, for ASS
-    const [fonts, setFonts] = useState([]);
-    // the <video> itself is fullscreen (iPhones, which can't fullscreen anything else), so
-    // nothing can be drawn over it
+    // the <video> itself is fullscreen (iPhones, which can't fullscreen anything else)
     const [videoFullscreen, setVideoFullscreen] = useState(false);
-    // the video is in its own picture-in-picture window, where the page can't draw either
-    const [pictureInPicture, setPictureInPicture] = useState(false);
-    const videoAlone = videoFullscreen || pictureInPicture;
     // the whole player is fullscreen, with its controls and everything over the video
     const [playerFullscreen, setPlayerFullscreen] = useState(false);
     // index into subtitles, -1 for off
@@ -76,8 +61,6 @@ export default function PlayerPage() {
     const [buffering, setBuffering] = useState(false);
     // which load has taken long enough to explain the wait, see the effect below
     const [slowLoad, setSlowLoad] = useState(null);
-    // the stream is ready but waits for the chosen subtitles before it plays
-    const [awaitingSubs, setAwaitingSubs] = useState(false);
     // the audio/subtitle panel. Opened by click rather than focus, because opening a
     // select's native picker takes focus away and would close a focus-based dropdown
     const [languagesOpen, setLanguagesOpen] = useState(false);
@@ -121,36 +104,32 @@ export default function PlayerPage() {
     // where and whether to play when a (new) playlist is attached
     const startAtRef = useRef(initialPosition);
     const autoplayRef = useRef(true);
-    // hls.js turns every subtitle track off while it swaps streams; don't treat that as the user's choice
-    const ignoreTrackChangesRef = useRef(false);
 
     const baseURL = import.meta.env.VITE_API_URL
 
-    // returns signed playlist/subtitle URLs, the media token in them expires after ~2 hours.
+    // returns the signed playlist URL. Its media token expires after ~2 hours for hls.js, which
+    // remints it, and lasts the whole video for Safari's own player (and AirPlay), which can't.
     // start makes the server wait until the transcode reaches that point, audio picks the
     // track (otherwise the user's preferred language). keepSubtitle keeps the current choice.
-    // burn is the image subtitle to burn into the video (-1 none), otherwise the server burns
-    // one in when the user's preferences pick it
+    // burn is the subtitle to burn into the video (-1 none), otherwise the server burns in the
+    // one the user's preferences pick
     function fetchStream(start = 0, audio = null, keepSubtitle = undefined, burn = undefined) {
         const params = {}
         if (start > 0) params.start = Math.floor(start)
         if (audio !== null) params.audio = audio
         if (burn !== undefined) params.burn = burn
+        if (prefersNativeHls(videoRef.current)) params.native = 1
 
         return api.get(`/stream/media/${type}/${id}`, { params })
             .then(res => {
                 const tracks = (res.data.subtitles ?? []).map(t => ({
                     index: t.index,
-                    url: t.url ? `${baseURL}${t.url}` : null,
-                    assUrl: t.ass_url ? `${baseURL}${t.ass_url}` : null,
-                    burn: t.burn,
                     label: t.label,
                     language: t.language,
                 }))
                 setAudioTracks(res.data.audio ?? [])
                 setSubtitles(tracks)
                 setBurned(res.data.burned ?? -1)
-                setFonts((res.data.fonts ?? []).map(f => `${baseURL}${f}`))
 
                 if (keepSubtitle === undefined) {
                     setSelectedSubtitle((res.data.subtitles ?? []).findIndex(t => t.default))
@@ -225,11 +204,69 @@ export default function PlayerPage() {
         }
     }, [])
 
+    // a stream is ready to play: put playback back where it was after a remint, otherwise
+    // play it when it should
+    function onStreamReady(video, resume) {
+        setSwitching("")
+        if (resume) {
+            video.currentTime = resume.position
+            if (resume.playing) video.play().catch(() => {})
+            return
+        }
+        if (autoplayRef.current) video.play().catch(() => {})
+    }
+
     // set up video after playlist loads
     useEffect(() => {
         if (!playlistUrl || !videoRef.current) return;
 
         const video = videoRef.current;
+        // one remint per expiry, cleared once the stream loads again with the new token
+        let reminted = false
+        let resume = null
+        let destroyed = false
+
+        function remint(failed) {
+            if (reminted) {
+                setError(failed)
+                return
+            }
+            reminted = true
+            resume = { position: video.currentTime, playing: !video.paused }
+            const { audio, subtitle, burn } = choicesRef.current
+            return fetchStream(video.currentTime, audio, subtitle, burn)
+                .catch(err => { setError(err); return null })
+        }
+
+        // Safari's own player, the only one it can send to a TV with AirPlay. Its token lasts the
+        // whole video, so a failure is more likely a dropped connection: load it again, once
+        if (prefersNativeHls(video)) {
+            const onLoaded = () => {
+                if (!resume && startAtRef.current > 0) video.currentTime = startAtRef.current
+                onStreamReady(video, resume)
+                resume = null
+            }
+            const onPlaying = () => { reminted = false }
+            const onError = () => {
+                const code = video.error?.code
+                if (!code || code === MediaError.MEDIA_ERR_ABORTED) return
+                remint("The video stopped playing")?.then(url => {
+                    if (url && !destroyed) video.src = url
+                })
+            }
+            video.addEventListener("loadedmetadata", onLoaded)
+            video.addEventListener("playing", onPlaying)
+            video.addEventListener("error", onError)
+            video.src = playlistUrl
+            return () => {
+                destroyed = true
+                video.removeEventListener("loadedmetadata", onLoaded)
+                video.removeEventListener("playing", onPlaying)
+                video.removeEventListener("error", onError)
+                video.removeAttribute("src")
+                video.load()
+            }
+        }
 
         if (Hls.isSupported()) {
             // the playlist lists every segment before ffmpeg writes them. Asking for one it
@@ -247,26 +284,12 @@ export default function PlayerPage() {
                     },
                 },
             })
-            // one remint per expiry, cleared once a fragment loads with the new token
-            let reminted = false
-            let resume = null
-            let destroyed = false
 
             hls.loadSource(playlistUrl)
             hls.attachMedia(video)
             hls.on(Hls.Events.MANIFEST_PARSED, () => {
-                ignoreTrackChangesRef.current = false
-                setSwitching("")
-                // reloaded with a fresh token, put playback back where it was
-                if (resume) {
-                    video.currentTime = resume.position
-                    if (resume.playing) video.play().catch(() => {})
-                    resume = null
-                    return
-                }
-
-                // played once the chosen subtitles are here, so their first lines aren't missed
-                if (autoplayRef.current) setAwaitingSubs(true)
+                onStreamReady(video, resume)
+                resume = null
             })
             hls.on(Hls.Events.FRAG_LOADED, () => {
                 reminted = false
@@ -274,22 +297,12 @@ export default function PlayerPage() {
             hls.on(Hls.Events.ERROR, (_, data) => {
                 const status = data.response?.code ?? data.networkDetails?.status
                 if (status !== 401) return
-                if (reminted) {
-                    setError("Playback session expired")
-                    return
-                }
-                reminted = true
-                resume = { position: video.currentTime, playing: !video.paused }
-                const { audio, subtitle, burn } = choicesRef.current
-                fetchStream(video.currentTime, audio, subtitle, burn)
-                    .then(url => {
-                        if (!destroyed) hls.loadSource(url)
-                    })
-                    .catch(err => setError(err))
+                remint("Playback session expired")?.then(url => {
+                    if (url && !destroyed) hls.loadSource(url)
+                })
             })
             return () => {
                 destroyed = true
-                ignoreTrackChangesRef.current = true
                 hls.destroy()
                 video.src = ""
             }
@@ -306,7 +319,6 @@ export default function PlayerPage() {
         if (!video) return Promise.resolve(false)
         startAtRef.current = video.currentTime
         autoplayRef.current = !video.paused
-        ignoreTrackChangesRef.current = true
         setSwitching(message)
         setPrefsMessage("")
 
@@ -318,7 +330,6 @@ export default function PlayerPage() {
             .catch(err => {
                 // the current stream keeps playing, so this doesn't need to stop playback
                 setSwitching("")
-                ignoreTrackChangesRef.current = false
                 toast.error(err, message === "Switching audio…" ? "Could not switch the audio track" : "Could not change the subtitles")
                 return false
             })
@@ -329,13 +340,13 @@ export default function PlayerPage() {
     }
 
     /**
-     * Show a subtitle track (-1 for off). Text tracks switch straight away, an image track
-     * has to be burned into the video, so going to or from one restarts the stream
+     * Show a subtitle track (-1 for off). Subtitles are burned into the video, so this
+     * restarts the stream with the new one
      */
     function chooseSubtitle(i) {
         const previous = selectedSubtitle
         const track = subtitles[i]
-        const burn = track?.burn ? track.index : -1
+        const burn = track ? track.index : -1
         setSelectedSubtitle(i)
         setPrefsMessage("")
         if (burn === burned) return
@@ -366,104 +377,22 @@ export default function PlayerPage() {
             .catch(err => setPrefsMessage(typeof err.response?.data === "string" ? err.response.data : "Could not save"))
     }
 
-    // subtitle files are written a few seconds after the playlist is ready on a first play.
-    // Download them here, retrying until they exist, and only render a <track> once its file
-    // is here: a <track> that fails to load never retries, even if it gets a new src later.
-    // ASS files are kept as text for the renderer
-    useEffect(() => {
-        const controller = new AbortController()
-        const created = []
-
-        async function download(url, done) {
-            for (let attempt = 0; attempt < 30 && !controller.signal.aborted; attempt++) {
-                try {
-                    const res = await fetch(url, { signal: controller.signal })
-                    if (res.ok) {
-                        done(await res.text())
-                        return
-                    }
-                } catch {
-                    if (controller.signal.aborted) return
-                }
-                await new Promise(r => setTimeout(r, 2000))
-            }
-        }
-
-        subtitles.forEach(t => {
-            if (t.url) download(t.url, text => {
-                const blobUrl = URL.createObjectURL(new Blob([text], { type: "text/vtt" }))
-                created.push(blobUrl)
-                setSubtitleFiles(files => ({ ...files, [t.url]: blobUrl }))
-            })
-            if (t.assUrl) download(t.assUrl, text => setAssFiles(files => ({ ...files, [t.assUrl]: text })))
-        })
-
-        return () => {
-            controller.abort()
-            created.forEach(u => URL.revokeObjectURL(u))
-        }
-    }, [subtitles])
-
-    // how the chosen track is shown: burned in, rendered from its ASS file, or as a <track>
-    const selectedTrack = subtitles[selectedSubtitle] ?? null
-    const mode = subtitleMode(selectedTrack, {
-        assReady: !!assFiles[selectedTrack?.assUrl],
-        assFailed: !!assFailed[selectedTrack?.assUrl],
-        videoFullscreen: videoAlone,
-    })
-    const assCanvasRef = useRef(null)
-    const assContent = mode === "ass" ? assFiles[selectedTrack.assUrl] : null
-    useAssRenderer(videoRef, assCanvasRef, assContent, fonts, err => {
-        console.warn("ASS subtitles could not be shown, using plain ones", err)
-        setAssFailed(failed => ({ ...failed, [selectedTrack?.assUrl]: true }))
-    })
-
-    // start playing once the chosen subtitles have downloaded, or without them after a while.
-    // Playing (or pausing) by hand first ends the wait
-    const subsReady = subtitleReady(selectedTrack, subtitleFiles, assFiles)
-    useEffect(() => {
-        const video = videoRef.current
-        if (!awaitingSubs || !video) return
-        // playing fires "play", which ends the wait
-        const stop = () => setAwaitingSubs(false)
-        const play = () => video.play().catch(stop)
-        const timer = subsReady ? null : setTimeout(play, SUBTITLE_WAIT_MS)
-        if (subsReady) play()
-        video.addEventListener("play", stop)
-        video.addEventListener("pause", stop)
-        return () => {
-            clearTimeout(timer)
-            video.removeEventListener("play", stop)
-            video.removeEventListener("pause", stop)
-        }
-    }, [awaitingSubs, subsReady])
-
     useEffect(() => {
         const video = videoRef.current
         const onChange = () => setPlayerFullscreen(!!playerRef.current && document.fullscreenElement === playerRef.current)
         const onBegin = () => setVideoFullscreen(true)
         const onEnd = () => setVideoFullscreen(false)
-        const onEnterPip = () => setPictureInPicture(true)
-        const onLeavePip = () => setPictureInPicture(false)
-        // Safari's own picture-in-picture (its button, or leaving the app on an iPhone)
-        const onPresentation = () => setPictureInPicture(video.webkitPresentationMode === "picture-in-picture")
         document.addEventListener("fullscreenchange", onChange)
         video?.addEventListener("webkitbeginfullscreen", onBegin)
         video?.addEventListener("webkitendfullscreen", onEnd)
-        video?.addEventListener("enterpictureinpicture", onEnterPip)
-        video?.addEventListener("leavepictureinpicture", onLeavePip)
-        video?.addEventListener("webkitpresentationmodechanged", onPresentation)
         return () => {
             document.removeEventListener("fullscreenchange", onChange)
             video?.removeEventListener("webkitbeginfullscreen", onBegin)
             video?.removeEventListener("webkitendfullscreen", onEnd)
-            video?.removeEventListener("enterpictureinpicture", onEnterPip)
-            video?.removeEventListener("leavepictureinpicture", onLeavePip)
-            video?.removeEventListener("webkitpresentationmodechanged", onPresentation)
         }
     }, [])
 
-    // fullscreen the whole player so the controls, subtitles, skip and up next stay. iPhones
+    // fullscreen the whole player so the controls, skip and up next stay. iPhones
     // can only fullscreen the video, which hands it to their own player
     function toggleFullscreen() {
         const video = videoRef.current
@@ -471,60 +400,6 @@ export default function PlayerPage() {
         else if (playerRef.current?.requestFullscreen) playerRef.current.requestFullscreen().catch(() => {})
         else video?.webkitEnterFullscreen?.()
     }
-
-    // show only the selected subtitle track, when it's shown as a <track>. The player draws it
-    // itself (SubtitleOverlay), so it's "hidden" rather than "showing", except when the video is
-    // somewhere the page can't draw (the iPhone player, picture in picture), where the browser
-    // shows it. <track> elements only exist for downloaded files, so match them to the menu by
-    // url rather than position
-    function applySubtitleSelection() {
-        const video = videoRef.current
-        if (!video) return
-        const selectedUrl = mode === "vtt" ? subtitles[selectedSubtitle]?.url : null
-        const on = videoAlone ? "showing" : "hidden"
-        video.querySelectorAll("track").forEach(el => {
-            const trackMode = el.dataset.url === selectedUrl ? on : "disabled"
-            if (el.track.mode !== trackMode) el.track.mode = trackMode
-        })
-    }
-
-    useEffect(applySubtitleSelection, [subtitles, subtitleFiles, selectedSubtitle, mode, videoAlone])
-
-    // the browser turns tracks on by itself as they're added: put the menu's choice back. While
-    // the iPhone player has the video its captions menu can be used, so keep the menu in sync
-    // with it there: only a single different track (or none) counts as the user's choice
-    useEffect(() => {
-        const video = videoRef.current
-        if (!video) return
-        const textTracks = video.textTracks
-        function onChange() {
-            if (ignoreTrackChangesRef.current) return
-            // a burned in or ASS track isn't one of the browser's, so its captions menu can't
-            // tell what's showing: keep the menu's choice
-            if (!videoFullscreen || mode === "burn" || mode === "ass") {
-                applySubtitleSelection()
-                return
-            }
-            const elements = Array.from(video.querySelectorAll("track"))
-            const showing = elements.filter(el => el.track.mode === "showing")
-            const selectedUrl = subtitles[selectedSubtitle]?.url
-            const selectedElement = elements.find(el => el.dataset.url === selectedUrl)
-
-            if (selectedUrl && !selectedElement) {
-                // the chosen track is still downloading
-                applySubtitleSelection()
-            } else if (showing.length === 1 && showing[0] !== selectedElement) {
-                chooseSubtitle(subtitles.findIndex(t => t.url === showing[0].dataset.url))
-            } else if (showing.length === 0 && selectedElement) {
-                chooseSubtitle(-1)
-            } else if (showing.length > 1) {
-                applySubtitleSelection()
-            }
-        }
-        textTracks.addEventListener("change", onChange)
-        return () => textTracks.removeEventListener("change", onChange)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- applySubtitleSelection and chooseSubtitle read the same state listed here
-    }, [loading, subtitles, subtitleFiles, selectedSubtitle, burned, audioTracks, mode, videoFullscreen, videoAlone])
 
     // save progress every 5 seconds, on pause, when the page is hidden or closed, and on
     // unmount, with the seconds actually watched since the last save (for Insights)
@@ -733,22 +608,18 @@ export default function PlayerPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- goToEpisode only needs the episode it's given, the others read refs
     }, [nextEpisode, showChrome])
 
-    // the player's size and the bottom controls' height, to keep subtitles clear of the controls
+    // the bottom controls' height, to keep skip and up next clear of them
     const bottomBarRef = useRef(null)
-    const [box, setBox] = useState({ width: 0, height: 0 })
     const [barHeight, setBarHeight] = useState(0)
     useEffect(() => {
-        const video = videoRef.current
         const bar = bottomBarRef.current
-        if (!video || !bar) return
-        const observer = new ResizeObserver(() => {
-            setBox({ width: video.clientWidth, height: video.clientHeight })
-            setBarHeight(bar.offsetHeight)
-        })
-        observer.observe(video)
+        if (!bar) return
+        const observer = new ResizeObserver(() => setBarHeight(bar.offsetHeight))
         observer.observe(bar)
         return () => observer.disconnect()
     }, [])
+
+    const airPlay = useAirPlay(videoRef)
 
     // a tap on the video shows the controls or, when they're up, hides them. A mouse click plays
     // and pauses instead, as moving the mouse already shows them. Taps on the controls are theirs,
@@ -780,13 +651,8 @@ export default function PlayerPage() {
     const selectedAudio = audioTracks.find(a => a.selected)
     const currentEpisode = episodeList[currentIndex]
     const fullscreen = playerFullscreen || videoFullscreen
-    // picture in picture is for phones and tablets only, the browser's own one is turned off on
-    // a computer (Chrome and Edge show no subtitles in its window)
-    const touchScreen = window.matchMedia("(pointer: coarse)").matches
     // while loading only the top bar shows, so Back can always be reached
     const controlsUp = chrome.visible && !loading && !error
-    const picture = pictureRect(box, videoState.videoWidth, videoState.videoHeight)
-    const lift = controlsUp ? subtitleLift(barHeight, box, videoState.videoWidth, videoState.videoHeight) : 0
     // skip and up next sit just above the bottom controls while they're up
     const overlayBottom = controlsUp ? barHeight + 12 : 24
 
@@ -812,6 +678,7 @@ export default function PlayerPage() {
             if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {})
             else videoRef.current?.requestPictureInPicture?.().catch(() => {})
         },
+        airPlay: airPlay.pick,
     }
 
     // the default rate too, so a new stream (another audio track) keeps the speed
@@ -836,34 +703,16 @@ export default function PlayerPage() {
         <video
             ref={videoRef}
             playsInline
-            disablePictureInPicture={!touchScreen}
+            x-webkit-airplay="allow"
             crossOrigin="anonymous"
             className={`absolute inset-0 w-full h-full object-contain ${loading ? "invisible" : ""}`}
-        >
-            {subtitles.filter(t => t.url && subtitleFiles[t.url]).map(t => (
-                <track
-                    key={t.url}
-                    data-url={t.url}
-                    kind="subtitles"
-                    src={subtitleFiles[t.url]}
-                    srcLang={t.language || "und"}
-                    label={t.label}
-                />
-            ))}
-        </video>
-        {/* a new canvas for each file, a canvas can only be given to one renderer. The wrapper
-            moves it up with the controls without touching how the renderer places it */}
-        {assContent && <div className="absolute inset-0 pointer-events-none transition-transform duration-200 ease-out" style={{ transform: `translateY(${-lift}px)` }}>
-            <canvas key={selectedTrack.assUrl} ref={assCanvasRef} className="absolute pointer-events-none" aria-hidden="true"/>
-        </div>}
-        {mode === "vtt" && !videoAlone && (
-            <SubtitleOverlay
-                videoRef={videoRef}
-                trackUrl={selectedTrack?.url ?? null}
-                trackReady={!!subtitleFiles[selectedTrack?.url]}
-                picture={picture}
-                lift={lift}
-            />
+        />
+        {airPlay.casting && !loading && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center px-6 pointer-events-none" role="status">
+                <Airplay size={48} className="text-primary"/>
+                <p className="font-medium">Playing on your TV</p>
+                <p className="text-sm text-white/60">Use the controls here to pause, seek or change subtitles</p>
+            </div>
         )}
         {loading && (
             <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-4 text-center px-6" role="status">
@@ -876,7 +725,7 @@ export default function PlayerPage() {
                 )}
             </div>
         )}
-        {!loading && (buffering || (awaitingSubs && !subsReady)) && (
+        {!loading && buffering && (
             <div className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none" role="status" aria-label="Buffering">
                 <span className="grid size-20 place-items-center rounded-full bg-black/50 backdrop-blur">
                     <span className="loading loading-spinner loading-lg"></span>
@@ -945,7 +794,7 @@ export default function PlayerPage() {
             </div>
         )}
         {/* burned in subtitles are part of the picture and can't move, so the shade is lighter over them */}
-        <div className={`absolute inset-x-0 bottom-0 z-20 pointer-events-none bg-linear-to-t ${mode === "burn" ? "from-black/55 via-black/20" : "from-black/85 via-black/45"} to-transparent pt-12 transition-all duration-200 ease-out ${controlsUp ? "opacity-100 translate-y-0" : "opacity-0 translate-y-2"}`}>
+        <div className={`absolute inset-x-0 bottom-0 z-20 pointer-events-none bg-linear-to-t ${burned >= 0 ? "from-black/55 via-black/20" : "from-black/85 via-black/45"} to-transparent pt-12 transition-all duration-200 ease-out ${controlsUp ? "opacity-100 translate-y-0" : "opacity-0 translate-y-2"}`}>
             <div
                 ref={bottomBarRef}
                 data-controls
@@ -960,7 +809,7 @@ export default function PlayerPage() {
                     onSeek={t => { if (videoRef.current) videoRef.current.currentTime = t }}
                     onScrubbing={setScrubbing}
                 />
-                <PlayerControls video={videoState} skipSecs={SKIP_SECS} actions={actions} hasEpisodes={episodeList.length > 0} fullscreen={fullscreen}>
+                <PlayerControls video={videoState} skipSecs={SKIP_SECS} actions={actions} hasEpisodes={episodeList.length > 0} fullscreen={fullscreen} airPlay={airPlay}>
                     <div className="relative" ref={languagesRef}>
                         <button
                             className={`btn btn-ghost btn-sm btn-square text-white hover:bg-white/10 border-0 ${languagesOpen ? "bg-white/10" : ""}`}
@@ -995,7 +844,7 @@ export default function PlayerPage() {
                                 >
                                     <option value={-1}>Off</option>
                                     {subtitles.map((t, i) => (
-                                        <option key={t.index} value={i}>{t.burn ? `${t.label} (burned in)` : t.label}</option>
+                                        <option key={t.index} value={i}>{t.label}</option>
                                     ))}
                                 </select>
                                 {subtitles.length === 0 && (

@@ -45,6 +45,9 @@ var variantRe = regexp.MustCompile(`^a(-1|\d+)(-b\d+)?$`)
 // NVIDIA cards only run a few encodes together, browsing shouldn't use them all
 const maxWarmups = 2
 
+// the longest a video's URLs are signed for, however long the video
+const maxNativeTokenTTL = 8 * time.Hour
+
 // what prepareStream set up for a play
 type preparedStream struct {
 	tc      *transcode
@@ -60,8 +63,9 @@ Purpose:	Start (or reuse) the transcode of an episode or movie and return signed
 subtitle URLs once enough of it exists to play from the optional ?start= position,
 where ffmpeg starts when those segments don't exist yet.
 ?audio= picks an audio stream, otherwise the user's preferred language is used.
-?burn= burns an image subtitle into the video, -1 for none; without it one is burned
-in when it's the subtitle the user's preferences pick
+?burn= picks the subtitle burned into the video, -1 for none; without it the one the
+user's preferences pick is burned in. ?native=1 signs the URLs for the whole length of the
+video, for players that can't remint them (Safari's own HLS player, AirPlay)
 Params:
   - w: http response writer to respond to the front end
   - r: http request coming from the frontend
@@ -78,7 +82,12 @@ func (h *Handler) StreamMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeStreamURLs(w, r, chi.URLParam(r, "type"), chi.URLParam(r, "id"), p.variant, p.tc.manifest, audioTracks(p.streams), p.prefs)
+	ttl := auth.MediaTokenTTL
+	if r.URL.Query().Get("native") == "1" {
+		ttl = nativeTokenTTL(p.tc.manifest.Duration)
+	}
+	writeStreamURLs(w, r, chi.URLParam(r, "type"), chi.URLParam(r, "id"), p.variant, p.tc.manifest,
+		audioTracks(p.streams), p.prefs, ttl)
 }
 
 /*
@@ -158,13 +167,13 @@ func (h *Handler) prepareStream(w http.ResponseWriter, r *http.Request) (prepare
 	manifest := buildManifest(filePath, probe, audioIndex, -1)
 	if requested := r.URL.Query().Get("burn"); requested != "" {
 		idx, err := strconv.Atoi(requested)
-		if err != nil || (idx != -1 && !imageSubtitle(manifest.Subtitles, idx)) {
+		if _, found := findSubtitle(manifest.Subtitles, idx); err != nil || (idx != -1 && !found) {
 			utils.Error(w, http.StatusBadRequest, "invalid subtitle track")
 			return preparedStream{}, false
 		}
 		manifest.BurnIndex = idx
-	} else if idx := defaultSubtitle(manifest.Subtitles, manifest.AudioLanguage, prefs.Subtitle); imageSubtitle(manifest.Subtitles, idx) {
-		manifest.BurnIndex = idx
+	} else {
+		manifest.BurnIndex = defaultSubtitle(manifest.Subtitles, manifest.AudioLanguage, prefs.Subtitle)
 	}
 
 	variant := "a" + strconv.Itoa(audioIndex)
@@ -286,10 +295,11 @@ Params:
   - manifest: what the transcode contains
   - audio: every audio track in the file
   - prefs: the user's language preferences, used to pick the default subtitle
+  - ttl: how long the URLs stay signed for, auth.MediaTokenTTL unless the player can't remint
 */
 func writeStreamURLs(w http.ResponseWriter, r *http.Request, mediaType, mediaID, variant string,
-	manifest streamManifest, audio []audioTrack, prefs languagePreferences) {
-	token, err := auth.GenerateMediaToken(auth.GetUser(r).UserID, auth.MediaScope{MediaType: mediaType, MediaID: mediaID})
+	manifest streamManifest, audio []audioTrack, prefs languagePreferences, ttl time.Duration) {
+	token, err := auth.GenerateLongMediaToken(auth.GetUser(r).UserID, auth.MediaScope{MediaType: mediaType, MediaID: mediaID}, ttl)
 	if utils.InternalError(w, err) {
 		return
 	}
@@ -313,27 +323,28 @@ func writeStreamURLs(w http.ResponseWriter, r *http.Request, mediaType, mediaID,
 
 	defaultIndex := defaultSubtitle(manifest.Subtitles, manifest.AudioLanguage, prefs.Subtitle)
 	for _, s := range manifest.Subtitles {
-		sub := subtitleResponse{
+		resp.Subtitles = append(resp.Subtitles, subtitleResponse{
 			Index:    s.Index,
-			Burn:     s.Image,
 			Language: s.Language,
 			Label:    s.Label,
 			Default:  s.Index == defaultIndex,
-		}
-		if !s.Image {
-			sub.URL = base + "/" + s.File + query
-		}
-		if s.AssFile != "" {
-			sub.AssURL = base + "/" + s.AssFile + query
-		}
-		resp.Subtitles = append(resp.Subtitles, sub)
-	}
-	resp.Fonts = []string{}
-	for _, f := range manifest.Fonts {
-		resp.Fonts = append(resp.Fonts, base+"/"+f.File+query)
+		})
 	}
 
 	utils.JSON(w, resp)
+}
+
+/*
+Function:	nativeTokenTTL
+Purpose:	how long to sign a video's URLs for a player that can't remint them: long enough to
+watch all of it with an hour of pauses to spare, never shorter than usual and at most 8h
+Params:
+  - duration: the video's length in seconds
+*/
+func nativeTokenTTL(duration float64) time.Duration {
+	// tokens are issued on the hour, so one lasts at least ttl-1h
+	ttl := time.Duration(duration*float64(time.Second)) + 2*time.Hour
+	return min(max(ttl, auth.MediaTokenTTL), maxNativeTokenTTL)
 }
 
 /*
@@ -417,20 +428,13 @@ func (h *Handler) ServeSegment(w http.ResponseWriter, r *http.Request) {
 	variant := chi.URLParam(r, "variant")
 	file := chi.URLParam(r, "file")
 
-	// only playlist, segments and finished subtitles; not stream.json, transcode.log, ffmpeg's
-	// own playlist or .tmp files.
+	// only the playlist and segments; not stream.json, transcode.log, ffmpeg's own playlist or
+	// .tmp files.
 	// Types are set here because the system MIME table (Debian's) calls .ts a text file, and the
 	// proxy then compresses every segment
 	contentTypes := map[string]string{
-		".m3u8":  "application/vnd.apple.mpegurl",
-		".ts":    "video/mp2t",
-		".vtt":   "text/vtt; charset=utf-8",
-		".ass":   "text/plain; charset=utf-8",
-		".ttf":   "font/ttf",
-		".otf":   "font/otf",
-		".ttc":   "font/collection",
-		".woff":  "font/woff",
-		".woff2": "font/woff2",
+		".m3u8": "application/vnd.apple.mpegurl",
+		".ts":   "video/mp2t",
 	}
 	contentType, servable := contentTypes[filepath.Ext(file)]
 	if (mediaType != "episode" && mediaType != "movie") || !utils.SafeFileName(mediaID) ||
@@ -480,17 +484,6 @@ func (h *Handler) ServeSegment(w http.ResponseWriter, r *http.Request) {
 			logger.Warn("segment %s of %s not ready: %v", file, tempDir, err)
 			utils.Error(w, http.StatusNotFound, "segment not ready")
 			return
-		}
-	} else if !fileExists(filePath) {
-		// a subtitle or font still being extracted: answer as soon as it's written rather than
-		// have the player ask again later
-		if tc, ok := h.loadTranscode(key, tempDir); ok && tc.subsDone != nil {
-			select {
-			case <-tc.subsDone:
-			case <-time.After(segmentTimeout):
-			case <-r.Context().Done():
-				return
-			}
 		}
 	}
 

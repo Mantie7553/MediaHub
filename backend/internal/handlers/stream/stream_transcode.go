@@ -55,10 +55,6 @@ type transcode struct {
 	runs    []*ffmpegRun // running runs, and runs that wrote to the end by themselves
 	reaping bool         // reapIdle is running
 	err     error        // a run failed and the folder was removed, the next play starts over
-
-	// closed when the subtitle and font extraction started for this transcode has finished,
-	// nil when none was started. Set before the transcode is shared, never changed after
-	subsDone chan struct{}
 }
 
 // one ffmpeg process writing segments from start onwards
@@ -102,19 +98,6 @@ func (h *Handler) getTranscode(key, dir string, manifest streamManifest) (*trans
 		}
 	} else {
 		tc.manifest = existing
-	}
-
-	if tc.missingSubtitles() {
-		// another audio track of the same file may have extracted them already
-		reuseSubtitles(dir, tc.manifest)
-	}
-	if tc.missingSubtitles() {
-		done := make(chan struct{})
-		tc.subsDone = done
-		go func() {
-			defer close(done)
-			extractSubtitles(dir, tc.manifest)
-		}()
 	}
 	h.transcodes[key] = tc
 	return tc, nil
@@ -199,99 +182,6 @@ func (tc *transcode) create() error {
 		os.RemoveAll(tc.dir)
 	}
 	return err
-}
-
-/*
-Function:	missingSubtitles
-Purpose:	whether any subtitle or font file hasn't been extracted yet, e.g. after a restart of the server
-*/
-func (tc *transcode) missingSubtitles() bool {
-	for _, s := range tc.manifest.Subtitles {
-		if !s.Image && !fileExists(filepath.Join(tc.dir, s.File)) {
-			return true
-		}
-		if s.AssFile != "" && !fileExists(filepath.Join(tc.dir, s.AssFile)) {
-			return true
-		}
-	}
-	for _, f := range tc.manifest.Fonts {
-		if !fileExists(filepath.Join(tc.dir, f.File)) {
-			return true
-		}
-	}
-	return false
-}
-
-// the variant at the end of a transcode folder's name, e.g. -a2 or -a2-b5
-var variantSuffixRe = regexp.MustCompile(`-a(-1|\d+)(-b\d+)?$`)
-
-/*
-Function:	reuseSubtitles
-Purpose:	link the subtitle and font files another variant of the same file (a different audio
-track or burned in subtitle) already extracted into this transcode folder, so switching
-tracks doesn't extract them all again. Files are copied where links aren't possible
-Params:
-  - dir: the transcode folder, named type-id-variant
-  - manifest: what the transcode contains
-*/
-func reuseSubtitles(dir string, manifest streamManifest) {
-	var files []string
-	for _, s := range manifest.Subtitles {
-		if !s.Image {
-			files = append(files, s.File)
-		}
-		if s.AssFile != "" {
-			files = append(files, s.AssFile)
-		}
-	}
-	for _, f := range manifest.Fonts {
-		files = append(files, f.File)
-	}
-	if len(files) == 0 {
-		return
-	}
-
-	base := filepath.Base(dir)
-	prefix := variantSuffixRe.ReplaceAllString(base, "")
-	if prefix == base {
-		return
-	}
-	siblings, _ := filepath.Glob(filepath.Join(filepath.Dir(dir), prefix+"-a*"))
-	for _, sibling := range siblings {
-		if sibling == dir || !variantRe.MatchString(strings.TrimPrefix(filepath.Base(sibling), prefix+"-")) {
-			continue
-		}
-		existing, ok := loadManifest(sibling)
-		if !ok || existing.Source != manifest.Source || existing.Duration != manifest.Duration {
-			continue
-		}
-		for _, name := range files {
-			src, dest := filepath.Join(sibling, name), filepath.Join(dir, name)
-			if !fileExists(src) || fileExists(dest) {
-				continue
-			}
-			if os.Link(src, dest) != nil {
-				copyFile(src, dest)
-			}
-		}
-	}
-}
-
-/*
-Function:	copyFile
-Purpose:	copy a file through a .tmp file, so a reader never finds half of it
-Params:
-  - src: the file to copy
-  - dest: where to put it
-*/
-func copyFile(src, dest string) {
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return
-	}
-	if os.WriteFile(dest+".tmp", data, 0644) == nil {
-		os.Rename(dest+".tmp", dest)
-	}
 }
 
 /*
@@ -767,13 +657,17 @@ func transcodeArgs(dir string, manifest streamManifest, startSeg int) []string {
 	args = append(args, "-i", manifest.Source)
 
 	filter, codec := encoderArgs(encoder)
-	if manifest.BurnIndex >= 0 {
+	burn, burning := findSubtitle(manifest.Subtitles, manifest.BurnIndex)
+	switch {
+	case burning && burn.Image:
 		// the subtitle is scaled to the video first, DVD subtitles are often a smaller canvas.
 		// The overlay runs on the CPU before any upload to the GPU
 		args = append(args, "-filter_complex", fmt.Sprintf(
 			"[0:%d][0:v:0]scale2ref[sub][video];[video][sub]overlay=eof_action=pass,%s[out]",
 			manifest.BurnIndex, filter), "-map", "[out]")
-	} else {
+	case burning:
+		args = append(args, "-map", "0:v:0", "-vf", textBurnFilter(manifest.Source, burn.SubIndex, startSeg*segmentSecs)+","+filter)
+	default:
 		args = append(args, "-map", "0:v:0", "-vf", filter)
 	}
 	if manifest.AudioIndex >= 0 {
@@ -801,6 +695,41 @@ func transcodeArgs(dir string, manifest streamManifest, startSeg int) []string {
 		filepath.Join(dir, fmt.Sprintf("ffmpeg-%d.m3u8", startSeg)),
 	)
 	return args
+}
+
+/*
+Function:	textBurnFilter
+Purpose:	the filters that draw a text subtitle into the video with libass, which also loads the
+fonts attached to the file. After -ss the frames start at 0, so they're moved back to
+their time in the file while libass draws, and libass shows the lines for that place
+Params:
+  - source: the file the subtitle is in
+  - subIndex: the subtitle's place among the file's subtitle streams
+  - offset: seconds into the file the run starts at
+*/
+func textBurnFilter(source string, subIndex, offset int) string {
+	subtitles := fmt.Sprintf("subtitles=filename=%s:si=%d", escapeFilterValue(filepath.ToSlash(source)), subIndex)
+	if offset == 0 {
+		return subtitles
+	}
+	return fmt.Sprintf("setpts=PTS+%d/TB,%s,setpts=PTS-%d/TB", offset, subtitles, offset)
+}
+
+// characters special to a filter option's value, then to the filter graph around it
+var (
+	filterOptionEscaper = strings.NewReplacer(`\`, `\\`, `'`, `\'`, `:`, `\:`)
+	filterGraphEscaper  = strings.NewReplacer(`\`, `\\`, `'`, `\'`, `[`, `\[`, `]`, `\]`, `,`, `\,`, `;`, `\;`)
+)
+
+/*
+Function:	escapeFilterValue
+Purpose:	escape a value (a file path) to go inside a -vf filter graph, so a drive letter's colon
+or a comma or quote in a name isn't read as part of the graph
+Params:
+  - value: the value as it is
+*/
+func escapeFilterValue(value string) string {
+	return filterGraphEscaper.Replace(filterOptionEscaper.Replace(value))
 }
 
 /*
@@ -878,171 +807,6 @@ func hwaccelFor(codec string) string {
 		return ""
 	}
 	return accel
-}
-
-/*
-Function:	extractSubtitles
-Purpose:	extract the attached fonts, then convert the text subtitle tracks to WebVTT (and keep
-ASS tracks as ASS too) in one pass over the file. Each file is written to .tmp and
-renamed when complete so the player never loads half a file
-Params:
-  - dir: the transcode folder
-  - manifest: the source file, its subtitle tracks and fonts
-*/
-func extractSubtitles(dir string, manifest streamManifest) {
-	filePath := manifest.Source
-	extractFonts(filePath, dir, manifest.Fonts)
-
-	var subs []subtitleTrack
-	for _, s := range manifest.Subtitles {
-		if !s.Image {
-			subs = append(subs, s)
-		}
-	}
-	if len(subs) == 0 {
-		return
-	}
-
-	run := func(tracks []subtitleTrack) error {
-		args := append([]string{"-v", "error", "-y"}, inputOnlyLocal...)
-		args = append(args, "-i", filePath)
-		for _, s := range tracks {
-			args = append(args, "-map", fmt.Sprintf("0:%d", s.Index), "-c:s", "webvtt", "-f", "webvtt",
-				filepath.Join(dir, s.File+".tmp"))
-			if s.AssFile != "" {
-				args = append(args, "-map", fmt.Sprintf("0:%d", s.Index), "-c:s", "ass", "-f", "ass",
-					filepath.Join(dir, s.AssFile+".tmp"))
-			}
-		}
-		out, err := exec.Command("ffmpeg", args...).CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
-		}
-		return nil
-	}
-
-	if err := run(subs); err != nil {
-		// one bad track fails the whole pass, retry individually so the others still work
-		logger.Warn("subtitle extraction in %s failed, retrying per track: %v", dir, err)
-		for _, s := range subs {
-			if err := run([]subtitleTrack{s}); err != nil {
-				logger.Warn("subtitle track %d in %s failed: %v", s.Index, dir, err)
-			}
-		}
-	}
-
-	for _, s := range subs {
-		if s.AssFile != "" {
-			os.Rename(filepath.Join(dir, s.AssFile+".tmp"), filepath.Join(dir, s.AssFile))
-		}
-		tmp := filepath.Join(dir, s.File+".tmp")
-		data, err := os.ReadFile(tmp)
-		if err != nil {
-			continue
-		}
-		if err := os.WriteFile(tmp, []byte(cleanVTT(string(data))), 0644); err != nil {
-			continue
-		}
-		os.Rename(tmp, filepath.Join(dir, s.File))
-	}
-}
-
-/*
-Function:	extractFonts
-Purpose:	write the fonts attached to a file into the transcode folder, for rendering ASS subtitles
-Params:
-  - filePath: the source file
-  - dir: the transcode folder
-  - fonts: the attachments to extract
-*/
-func extractFonts(filePath, dir string, fonts []fontFile) {
-	if len(fonts) == 0 {
-		return
-	}
-	args := []string{"-v", "error", "-y"}
-	for _, f := range fonts {
-		args = append(args, fmt.Sprintf("-dump_attachment:%d", f.Index), filepath.Join(dir, f.File+".tmp"))
-	}
-	args = append(args, inputOnlyLocal...)
-	// dumping happens on opening the input, nothing needs decoding
-	args = append(args, "-i", filePath, "-t", "0", "-f", "null", "-")
-	if out, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
-		logger.Warn("font extraction in %s failed: %v: %s", dir, err, strings.TrimSpace(string(out)))
-	}
-	for _, f := range fonts {
-		os.Rename(filepath.Join(dir, f.File+".tmp"), filepath.Join(dir, f.File))
-	}
-}
-
-var (
-	// ASS override blocks ffmpeg leaves in the text, e.g. {=74} or {\an8}
-	assTagRe  = regexp.MustCompile(`\{[^}]*\}`)
-	htmlTagRe = regexp.MustCompile(`<[^>]*>`)
-	// ASS vector drawings used for typesetting ("m 735.73 28.24 b 735.73 ..."), which
-	// WebVTT can't draw and would otherwise show as walls of numbers
-	drawingRe = regexp.MustCompile(`^[mnlbspc]\s+-?\d[\d.\s\-mnlbspc]*$`)
-)
-
-var numberRe = regexp.MustCompile(`-?\d+(?:\.\d+)?`)
-
-/*
-Function:	isDrawing
-Purpose:	whether cue text is an ASS vector drawing. Drawings are only drawing commands and
-coordinates, and always have several points, so short lines like "b 2" are kept
-Params:
-  - text: the visible cue text
-*/
-func isDrawing(text string) bool {
-	return drawingRe.MatchString(text) && len(numberRe.FindAllString(text, 5)) >= 4
-}
-
-/*
-Function:	cleanVTT
-Purpose:	tidy ffmpeg's ASS to WebVTT output: strip leftover ASS tags, drop cues that are
-vector drawings or empty, and drop repeated cues (ASS often draws a line several
-times for styling layers)
-Params:
-  - vtt: the WebVTT file contents
-*/
-func cleanVTT(vtt string) string {
-	blocks := strings.Split(strings.ReplaceAll(vtt, "\r\n", "\n"), "\n\n")
-	seen := map[string]bool{}
-	kept := make([]string, 0, len(blocks))
-	for _, b := range blocks {
-		b = strings.TrimSpace(b)
-		if b == "" {
-			continue
-		}
-
-		if !strings.HasPrefix(b, "WEBVTT") {
-			var out []string
-			visible := ""
-			for _, line := range strings.Split(b, "\n") {
-				if strings.Contains(line, "-->") {
-					out = append(out, line)
-					continue
-				}
-				line = strings.TrimSpace(assTagRe.ReplaceAllString(line, ""))
-				text := strings.TrimSpace(htmlTagRe.ReplaceAllString(line, ""))
-				if text == "" || isDrawing(text) {
-					continue
-				}
-				visible += text
-				out = append(out, line)
-			}
-			if visible == "" {
-				continue
-			}
-			b = strings.Join(out, "\n")
-		}
-
-		if seen[b] {
-			continue
-		}
-		seen[b] = true
-		kept = append(kept, b)
-	}
-	return strings.Join(kept, "\n\n") + "\n"
 }
 
 /*

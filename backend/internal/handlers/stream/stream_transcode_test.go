@@ -10,33 +10,6 @@ import (
 	"time"
 )
 
-func TestCleanVTT(t *testing.T) {
-	in := "WEBVTT\r\n\r\n" +
-		// repeated styling layer
-		"00:52.652 --> 00:54.032\r\n<b>Spring</b>\r\n\r\n00:52.652 --> 00:54.032\r\n<b>Spring</b>\r\n\r\n" +
-		// same text at a different time is kept
-		"00:54.742 --> 00:57.032\r\nHello\r\n\r\n00:58.000 --> 00:59.000\r\nHello\r\n\r\n" +
-		// leftover ASS override tag (Blue Box)
-		"00:21.710 --> 00:23.500\r\n<b>{=74}<i>There's someone...</i></b>\r\n\r\n" +
-		// vector drawings (Chainsaw Man typesetting)
-		"01:00.000 --> 01:02.000\r\nm 735.73 28.24 b 735.73 29.09 735.84 29.94 l 740.09 4.26\r\n\r\n" +
-		"01:00.500 --> 01:02.000\r\n<b>m 291.73 37.08 b 291.73 36.95 291.89 36.79</b>\r\n\r\n" +
-		// tags only, nothing visible
-		"01:03.000 --> 01:04.000\r\n<b></b>\r\n\r\n" +
-		// real dialogue that starts with a drawing letter must survive
-		"01:05.000 --> 01:06.000\r\nm-maybe later\r\n\r\n" +
-		"01:07.000 --> 01:08.000\r\nb 2\r\n"
-	want := "WEBVTT\n\n" +
-		"00:52.652 --> 00:54.032\n<b>Spring</b>\n\n" +
-		"00:54.742 --> 00:57.032\nHello\n\n00:58.000 --> 00:59.000\nHello\n\n" +
-		"00:21.710 --> 00:23.500\n<b><i>There's someone...</i></b>\n\n" +
-		"01:05.000 --> 01:06.000\nm-maybe later\n\n" +
-		"01:07.000 --> 01:08.000\nb 2\n"
-	if got := cleanVTT(in); got != want {
-		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
-	}
-}
-
 func TestVodPlaylist(t *testing.T) {
 	got := vodPlaylist(9.5)
 	want := "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n" +
@@ -297,7 +270,8 @@ func TestTranscodeEncoder(t *testing.T) {
 }
 
 func TestTranscodeArgsBurnIn(t *testing.T) {
-	manifest := streamManifest{Source: "in.mkv", AudioIndex: 1, BurnIndex: 4}
+	manifest := streamManifest{Source: "in.mkv", AudioIndex: 1, BurnIndex: 4,
+		Subtitles: []subtitleTrack{{Index: 3, SubIndex: 0}, {Index: 4, SubIndex: 1, Image: true}}}
 	for encoder, chain := range map[string]string{
 		"libx264": "overlay=eof_action=pass,format=yuv420p[out]",
 		"nvenc":   "overlay=eof_action=pass,format=yuv420p[out]",
@@ -313,6 +287,49 @@ func TestTranscodeArgsBurnIn(t *testing.T) {
 		}
 		if strings.Contains(args, "-vf") || strings.Contains(args, "-map 0:v:0") {
 			t.Errorf("%s args use -vf with burn in: %s", encoder, args)
+		}
+	}
+}
+
+func TestTranscodeArgsTextBurnIn(t *testing.T) {
+	t.Setenv("TRANSCODE_ENCODER", "libx264")
+	manifest := streamManifest{Source: "in.mkv", AudioIndex: 1, BurnIndex: 3,
+		Subtitles: []subtitleTrack{{Index: 3, SubIndex: 0}, {Index: 4, SubIndex: 1, Image: true}}}
+
+	args := transcodeArgs("out", manifest, 0)
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "-vf subtitles=filename=in.mkv:si=0,format=yuv420p") {
+		t.Errorf("args don't draw the subtitle: %s", joined)
+	}
+	if strings.Contains(joined, "setpts") || strings.Contains(joined, "-filter_complex") {
+		t.Errorf("a run from the start shifts frames or overlays: %s", joined)
+	}
+
+	// a run from a seek moves the frames to their time in the file while libass draws
+	resumed := strings.Join(transcodeArgs("out", manifest, 10), " ")
+	want := "-vf setpts=PTS+40/TB,subtitles=filename=in.mkv:si=0,setpts=PTS-40/TB,format=yuv420p"
+	if !strings.Contains(resumed, want) {
+		t.Errorf("resumed args missing %q: %s", want, resumed)
+	}
+
+	// a subtitle the file doesn't have is never burned
+	missing := manifest
+	missing.BurnIndex = 9
+	if got := strings.Join(transcodeArgs("out", missing, 0), " "); strings.Contains(got, "subtitles=") {
+		t.Errorf("burned a missing subtitle: %s", got)
+	}
+}
+
+func TestEscapeFilterValue(t *testing.T) {
+	for in, want := range map[string]string{
+		"/media/anime/show.mkv": "/media/anime/show.mkv",
+		// a drive letter's colon is escaped for the option, the backslash it adds for the graph
+		"D:/Media/a, b [x].mkv": `D\\:/Media/a\, b \[x\].mkv`,
+		"/media/it's.mkv":       `/media/it\\\'s.mkv`,
+		"/media/semi;colon.mkv": `/media/semi\;colon.mkv`,
+	} {
+		if got := escapeFilterValue(in); got != want {
+			t.Errorf("escapeFilterValue(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
@@ -393,72 +410,5 @@ func TestGetTranscodeReusesSegments(t *testing.T) {
 	burned.BurnIndex = 4
 	if sameSource(burned, manifest) {
 		t.Fatal("a burned in subtitle treated as the same transcode")
-	}
-}
-
-func TestGetTranscodeReusesSubtitlesOfOtherVariants(t *testing.T) {
-	temp := t.TempDir()
-	manifest := streamManifest{Source: "in.mkv", Duration: 30, AudioIndex: 1,
-		Subtitles: []subtitleTrack{{Index: 3, File: "subs_3.vtt", AssFile: "subs_3.ass"}},
-		Fonts:     []fontFile{{Index: 5, File: "font_5.ttf"}}}
-
-	// the first audio track's folder has everything extracted
-	first := filepath.Join(temp, "episode-1-a1")
-	if _, err := NewHandler(nil).getTranscode("episode-1-a1", first, manifest); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"subs_3.vtt", "subs_3.ass", "font_5.ttf"} {
-		if err := os.WriteFile(filepath.Join(first, name), []byte(name), 0644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// a different file with the same id prefix must not be used
-	other := manifest
-	other.Source = "other.mkv"
-	if _, err := NewHandler(nil).getTranscode("episode-12-a1", filepath.Join(temp, "episode-12-a1"), other); err != nil {
-		t.Fatal(err)
-	}
-
-	second := manifest
-	second.AudioIndex = 2
-	tc, err := NewHandler(nil).getTranscode("episode-1-a2", filepath.Join(temp, "episode-1-a2"), second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"subs_3.vtt", "subs_3.ass", "font_5.ttf"} {
-		data, err := os.ReadFile(filepath.Join(temp, "episode-1-a2", name))
-		if err != nil || string(data) != name {
-			t.Fatalf("%s not reused: %q, %v", name, data, err)
-		}
-	}
-	if tc.subsDone != nil {
-		t.Fatal("subtitles extracted again although they were reused")
-	}
-}
-
-func TestReuseSubtitlesIgnoresOtherFiles(t *testing.T) {
-	temp := t.TempDir()
-	manifest := streamManifest{Source: "in.mkv", Duration: 30, AudioIndex: 1,
-		Subtitles: []subtitleTrack{{Index: 3, File: "subs_3.vtt"}}}
-	sibling := filepath.Join(temp, "episode-1-a1")
-	if err := os.MkdirAll(sibling, 0755); err != nil {
-		t.Fatal(err)
-	}
-	changed := manifest
-	changed.Duration = 31
-	if err := writeJSONAtomic(filepath.Join(sibling, manifestFile), changed); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(sibling, "subs_3.vtt"), []byte("old"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	dir := filepath.Join(temp, "episode-1-a2")
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	reuseSubtitles(dir, manifest)
-	if fileExists(filepath.Join(dir, "subs_3.vtt")) {
-		t.Fatal("subtitles of a replaced file were reused")
 	}
 }

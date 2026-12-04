@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Mantie7553/MediaHub/backend/internal/platform/auth"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -62,7 +63,7 @@ func TestServeSegmentRejectsTraversal(t *testing.T) {
 		{"ffmpeg log", "episode", "1", "a1", "transcode.log", http.StatusBadRequest},
 		{"ffmpeg playlist", "episode", "1", "a1", "ffmpeg.m3u8", http.StatusBadRequest},
 		{"half written subtitle", "episode", "1", "a1", "subs_3.ass.tmp", http.StatusBadRequest},
-		{"font not extracted yet", "episode", "1", "a1", "font_5.ttf", http.StatusNotFound},
+		{"subtitle file (subtitles are burned in)", "episode", "1", "a1", "subs_3.vtt", http.StatusBadRequest},
 		{"burned in variant", "episode", "1", "a1-b4", "playlist9.ts", http.StatusNotFound},
 		{"unwritten segment without a transcode", "episode", "1", "a1", "playlist5.ts", http.StatusNotFound},
 	}
@@ -93,54 +94,19 @@ func TestServeSegmentRejectsTraversal(t *testing.T) {
 	}
 }
 
-func TestServeSegmentWaitsForSubtitles(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("MEDIA_ROOT", root)
-
-	key := "episode-1-a1"
-	dir := filepath.Join(root, "temp", key)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	manifest := streamManifest{Source: "in.mkv", Duration: 30, AudioIndex: 1}
-	if err := writeJSONAtomic(filepath.Join(dir, manifestFile), manifest); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	h := NewHandler(nil)
-	h.transcodes[key] = &transcode{dir: dir, manifest: manifest, subsDone: done}
-
-	rctx := chi.NewRouteContext()
-	rctx.URLParams.Add("type", "episode")
-	rctx.URLParams.Add("id", "1")
-	rctx.URLParams.Add("variant", "a1")
-	rctx.URLParams.Add("file", "subs_3.vtt")
-	req := httptest.NewRequest(http.MethodGet, "/segment", nil)
-	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
-
-	served := make(chan *httptest.ResponseRecorder)
-	go func() {
-		rec := httptest.NewRecorder()
-		h.ServeSegment(rec, req)
-		served <- rec
-	}()
-
-	select {
-	case <-served:
-		t.Fatal("answered before the subtitles were extracted")
-	case <-time.After(100 * time.Millisecond):
-	}
-	if err := os.WriteFile(filepath.Join(dir, "subs_3.vtt"), []byte("WEBVTT\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	close(done)
-
-	select {
-	case rec := <-served:
-		if rec.Code != http.StatusOK || rec.Body.String() != "WEBVTT\n" {
-			t.Fatalf("status = %d, body %q", rec.Code, rec.Body.String())
+func TestNativeTokenTTL(t *testing.T) {
+	for _, tt := range []struct {
+		duration float64
+		want     time.Duration
+	}{
+		{24 * 60, auth.MediaTokenTTL + 24*time.Minute},
+		{3 * 3600, 5 * time.Hour},
+		// never shorter than a reminting player's, never longer than the cap
+		{0, auth.MediaTokenTTL},
+		{12 * 3600, maxNativeTokenTTL},
+	} {
+		if got := nativeTokenTTL(tt.duration); got != tt.want {
+			t.Errorf("nativeTokenTTL(%v) = %v, want %v", tt.duration, got, tt.want)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("still waiting after the subtitles were extracted")
 	}
 }

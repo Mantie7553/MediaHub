@@ -68,6 +68,19 @@ func GenerateMediaToken(userID string, scope MediaScope) (string, error) {
 }
 
 /*
+Function:	GenerateLongMediaToken
+Purpose:	Create a media token that lasts longer than MediaTokenTTL, for players that can't
+remint one when it expires (Safari's own HLS player, AirPlay receivers)
+Params:
+  - userID: the id of the user the token is minted for
+  - scope: the resource the token is valid for
+  - ttl: how long the token is valid, counted from the start of the hour; it lasts at least ttl-1h
+*/
+func GenerateLongMediaToken(userID string, scope MediaScope, ttl time.Duration) (string, error) {
+	return signMediaToken(userID, scope, time.Hour, ttl)
+}
+
+/*
 Function:	GenerateCoverToken
 Purpose:	Create a token for a cover image that stays the same all day, so the browser can keep
 reusing the cover it already downloaded. Only for scopes that open nothing but an image
