@@ -454,6 +454,10 @@ func (h *Handler) ServeSegment(w http.ResponseWriter, r *http.Request) {
 
 	// signed with the token it was requested with
 	if filepath.Ext(file) == ".m3u8" {
+		// one line per play, showing which device and player asked (an AirPlay TV fetches the
+		// playlist itself, from its own address)
+		logger.Info("playlist %s-%s-%s requested by %s (%s)", mediaType, mediaID, variant,
+			r.Header.Get("X-Real-IP"), r.UserAgent())
 		content, err := os.ReadFile(filePath)
 		if os.IsNotExist(err) {
 			utils.Error(w, http.StatusNotFound, "playlist not found")
