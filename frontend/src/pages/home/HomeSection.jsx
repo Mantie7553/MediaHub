@@ -11,10 +11,12 @@ import SegmentedTabs from "../../components/SegmentedTabs";
  * @param {function} onRetry tries the whole section again
  * @param {any} empty shown under "All" when every row is empty
  * @param {any} actions links or buttons beside the title
+ * @param {boolean} filters false hides the chips, so the section always shows every row that has something
  */
-export default function HomeSection({ title, rows, loading, error, onRetry, empty, actions }) {
+export default function HomeSection({ title, rows, loading, error, onRetry, empty, actions, filters = true }) {
     const [filter, setFilter] = useState("all");
-    const filtered = rows.length > 1 && filter !== "all";
+    const showChips = filters && rows.length > 1;
+    const filtered = showChips && filter !== "all";
 
     const visible = filtered
         ? rows.filter(row => row.key === filter)
@@ -33,7 +35,7 @@ export default function HomeSection({ title, rows, loading, error, onRetry, empt
                 {actions && <div className="flex items-center gap-2 sm:hidden">{actions}</div>}
             </div>
             <div className="flex items-center gap-3 min-w-0">
-                {rows.length > 1 && <SegmentedTabs
+                {showChips && <SegmentedTabs
                     options={[{ key: "all", label: "All" }, ...rows.map(row => ({ key: row.key, label: row.label, count: loading ? 0 : row.count }))]}
                     value={filter}
                     onChange={setFilter}
