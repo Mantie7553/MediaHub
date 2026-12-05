@@ -73,8 +73,8 @@ export default function OverviewPage() {
             render: () => <ContentList expandKey="home:overview:wishlist" items={wishlisted} heading="Wishlist" sortOptions={wishlistSorts} {...tracked}
                 loading={wishlist.loading} emptyText={searching ? tracked.emptyText : "Nothing wishlisted yet"}/> },
         { key: "light_novel", label: "Light Novels", count: lightNovels.length, render: () => <ContentList expandKey="home:overview:light_novel" items={lightNovels} heading="Light Novels" sortOptions={trackedSorts("light_novel")} {...tracked}/> },
-        // like the other rows these show under "All" once they have something; their filter chips
-        // show them empty too, with the card that makes a first one
+        // like the other rows these show once they have something. A first one is made from the
+        // Music home page or a card's add-to picker
         { key: "playlist", label: "Playlists", count: playlists.length, error: collections.error, reload: collections.reload,
             render: () => <CollectionList expandKey="home:overview:playlist" collections={playlists} kind="playlist" heading="Playlists" sortOptions={collectionSorts} loading={collections.loading}
                 emptyText={searching ? tracked.emptyText : undefined}/> },
@@ -110,6 +110,7 @@ export default function OverviewPage() {
             title="My Collection"
             loading={userLoading}
             rows={rows}
+            filters={false}
             error={userError}
             onRetry={retry}
             empty={searching
