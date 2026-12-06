@@ -19,8 +19,9 @@ import (
 /*
 Function:	syncMusic
 Purpose:	add the mp3s under Music/Artist/Album, and fill in what tracks and albums are missing
-(track number, length, genres, album year) from the files' ID3 tags. Returns how many tracks
-were synced
+(track number, length, genres, album year) from the files' ID3 tags. Artists whose folder is
+gone, or has no album folders with tracks in them, lose their tracks' files. Returns how many
+tracks were synced
 */
 func (h *Handler) syncMusic() (int, error) {
 	musicRoot := filepath.Join(os.Getenv("MEDIA_ROOT"), "Music")
@@ -29,6 +30,8 @@ func (h *Handler) syncMusic() (int, error) {
 	}
 
 	synced := 0
+	// the artist folders with at least one track in an album folder
+	present := map[string]bool{}
 	err := filepath.WalkDir(musicRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -48,6 +51,7 @@ func (h *Handler) syncMusic() (int, error) {
 			logger.Warn("unexpected path structure for %s, skipping", path)
 			return nil
 		}
+		present[parts[0]] = true
 
 		if h.syncKnownTrack(path) || h.addTrack(musicRoot, path, parts[0], parts[1]) {
 			synced++
@@ -57,9 +61,68 @@ func (h *Handler) syncMusic() (int, error) {
 	if err != nil {
 		return synced, fmt.Errorf("failed to walk music directory: %w", err)
 	}
+	h.clearRemovedArtists(musicRoot, present)
 
 	logger.Info("Music sync complete: %d tracks synced", synced)
 	return synced, nil
+}
+
+/*
+Function:	clearRemovedArtists
+Purpose:	take the file off every track of an artist whose folder is gone or holds no tracks, so
+they stop showing in the library. The tracks keep their rows, and with them plays and playlists,
+and get their file back when the folder returns. Nothing is cleared when no artist has tracks,
+which is more likely an unmounted share than an empty library
+Params:
+  - musicRoot: the Music folder
+  - present: the artist folders that have tracks
+*/
+func (h *Handler) clearRemovedArtists(musicRoot string, present map[string]bool) {
+	if len(present) == 0 {
+		logger.Warn("no tracks found under %s, leaving the music library as it is", musicRoot)
+		return
+	}
+
+	rows, err := h.db.Query(
+		`SELECT file_path FROM music_metadata WHERE file_path LIKE $1 ESCAPE '\'`,
+		utils.LikePrefix(musicRoot+string(filepath.Separator)),
+	)
+	if err != nil {
+		logger.Error("failed to list music files: %s", err.Error())
+		return
+	}
+	var gone []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			logger.Error("failed to read music file: %s", err.Error())
+			continue
+		}
+		if !present[artistFolder(musicRoot, path)] {
+			gone = append(gone, path)
+		}
+	}
+	rows.Close()
+	if len(gone) == 0 {
+		return
+	}
+
+	if _, err := h.db.Exec(
+		`UPDATE music_metadata SET file_path = NULL WHERE file_path = ANY($1)`, pq.Array(gone),
+	); err != nil {
+		logger.Error("failed to clear tracks of removed artists: %s", err.Error())
+		return
+	}
+	logger.Info("Cleared %d tracks of artists no longer in %s", len(gone), musicRoot)
+}
+
+// artistFolder is the artist folder a file under the Music folder is in
+func artistFolder(musicRoot, path string) string {
+	rel, err := filepath.Rel(musicRoot, path)
+	if err != nil {
+		return ""
+	}
+	return strings.Split(filepath.ToSlash(rel), "/")[0]
 }
 
 /*
