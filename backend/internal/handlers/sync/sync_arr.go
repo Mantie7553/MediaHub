@@ -131,7 +131,8 @@ func (h *Handler) SyncMovieByID(movieID int) error {
 Function:	syncSeries
 Purpose:	bring one Sonarr series into the library: its title, AniList data (when over a week
 old), episodes and the MyAnimeList id of each season. Episodes whose file Sonarr no longer has
-keep their row with no file
+keep their row with no file. Users following the series are told about episodes that had a file
+for the first time
 Params:
   - s: the series from Sonarr
   - maps: Fribb's anime list
@@ -225,6 +226,8 @@ func (h *Handler) syncSeries(s arr.SonarrSeries, maps arr.AnimeMaps) error {
 	// episodes Sonarr has a file for, whether or not saving it below works, so a failed save
 	// never clears a file that is still there
 	withFile := []int64{}
+	// episodes that had a file for the first time
+	added := 0
 	now := time.Now()
 	for _, ep := range episodes {
 		if !ep.HasFile {
@@ -251,17 +254,10 @@ func (h *Handler) syncSeries(s arr.SonarrSeries, maps arr.AnimeMaps) error {
 			logger.Warn("Sonarr listed no file %d for episode %d of %s", ep.EpisodeFileID, ep.ID, s.Title)
 			continue
 		}
-		if _, err := h.db.Exec(
-			`INSERT INTO episodes (media_item_id, season_number, episode_number, title, file_path, sonarr_id)
-			VALUES ($1, $2, $3, $4, $5, $6)
-			ON CONFLICT (media_item_id, season_number, episode_number) DO UPDATE SET
-			file_path = EXCLUDED.file_path,
-			title = CASE WHEN episodes.title_locked THEN episodes.title ELSE EXCLUDED.title END,
-			sonarr_id = EXCLUDED.sonarr_id,
-			updated_at = NOW()`,
-			mediaItemID, ep.SeasonNumber, ep.EpisodeNumber, ep.Title, filePath, ep.ID,
-		); err != nil {
+		if first, err := h.saveEpisodeFile(mediaItemID, ep, filePath); err != nil {
 			logger.Error("failed to update or insert episode %d: %s", ep.ID, err.Error())
+		} else if first {
+			added++
 		}
 	}
 
@@ -278,7 +274,38 @@ func (h *Handler) syncSeries(s arr.SonarrSeries, maps arr.AnimeMaps) error {
 
 	tracking.PartsAdded(h.db, mediaItemID)
 	h.saveSeasonMal(mediaItemID, s.TvdbID, episodes, maps.SeasonToMal)
+	h.notifyAdded(mediaItemID, added)
 	return nil
+}
+
+/*
+Function:	saveEpisodeFile
+Purpose:	save a Sonarr episode with its file. Returns whether the episode had a file for the
+first time: one given back after it was cleared, or renamed or upgraded, already had
+Params:
+  - mediaItemID: the series
+  - ep: the episode from Sonarr
+  - filePath: its file
+*/
+func (h *Handler) saveEpisodeFile(mediaItemID string, ep arr.SonarrEpisode, filePath string) (bool, error) {
+	// prev is read before the upsert, so it says whether the episode ever had a file
+	var first bool
+	err := h.db.QueryRow(
+		`WITH prev AS (
+			SELECT first_file_at FROM episodes
+			WHERE media_item_id = $1 AND season_number = $2 AND episode_number = $3
+		)
+		INSERT INTO episodes (media_item_id, season_number, episode_number, title, file_path, sonarr_id)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (media_item_id, season_number, episode_number) DO UPDATE SET
+		file_path = EXCLUDED.file_path,
+		title = CASE WHEN episodes.title_locked THEN episodes.title ELSE EXCLUDED.title END,
+		sonarr_id = EXCLUDED.sonarr_id,
+		updated_at = NOW()
+		RETURNING NOT EXISTS (SELECT 1 FROM prev WHERE first_file_at IS NOT NULL)`,
+		mediaItemID, ep.SeasonNumber, ep.EpisodeNumber, ep.Title, filePath, ep.ID,
+	).Scan(&first)
+	return first, err
 }
 
 /*
@@ -444,7 +471,8 @@ func (h *Handler) enrichSeries(title, mediaItemID string, anilistID int) {
 /*
 Function:	syncMovie
 Purpose:	bring one Radarr movie into the library: its title, genres, AniList data (when over a
-week old) and file. A movie whose file Radarr no longer has keeps its row with no file
+week old) and file. A movie whose file Radarr no longer has keeps its row with no file. Users
+following it are told when it has a file for the first time
 Params:
   - m: the movie from Radarr
   - maps: Fribb's anime list
@@ -531,13 +559,37 @@ func (h *Handler) syncMovie(m arr.RadarrMovie, maps arr.AnimeMaps) error {
 	if m.HasFile && m.MovieFile.Path != "" {
 		filePath = &m.MovieFile.Path
 	}
-	if _, err := h.db.Exec(
-		`UPDATE movie_metadata SET file_path = $1 WHERE media_item_id = $2`,
-		filePath, mediaItemID,
-	); err != nil {
+	first, err := h.saveMovieFile(mediaItemID, filePath)
+	if err != nil {
 		return fmt.Errorf("saving file path: %w", err)
 	}
+	if first {
+		h.notifyAdded(mediaItemID, 1)
+	}
 	return nil
+}
+
+/*
+Function:	saveMovieFile
+Purpose:	set a movie's file, nil for none. Returns whether it had a file for the first time:
+one given back after it was cleared, or renamed or upgraded, already had
+Params:
+  - mediaItemID: the movie, which has its movie_metadata row
+  - filePath: its file, nil for none
+*/
+func (h *Handler) saveMovieFile(mediaItemID string, filePath *string) (bool, error) {
+	// prev is read before the update, so it says whether the movie ever had a file
+	var first bool
+	err := h.db.QueryRow(
+		`WITH prev AS (SELECT first_file_at FROM movie_metadata WHERE media_item_id = $2)
+		UPDATE movie_metadata SET file_path = $1 WHERE media_item_id = $2
+		RETURNING file_path IS NOT NULL AND NOT EXISTS (SELECT 1 FROM prev WHERE first_file_at IS NOT NULL)`,
+		filePath, mediaItemID,
+	).Scan(&first)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return first, err
 }
 
 /*

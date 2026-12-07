@@ -109,7 +109,7 @@ func TitleArrived(db *sql.DB, mediaItemID string, added int) {
 /*
 Function:	RequestsFulfilled
 Purpose:	complete a title's open requests now it has content, and tell only their requesters it's
-ready: for a library sync, which can't tell what's new
+ready: for content the library already had, which is no news to anyone else
 Params:
   - db: the database
   - mediaItemID: the title

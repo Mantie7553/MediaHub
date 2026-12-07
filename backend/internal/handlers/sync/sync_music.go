@@ -166,7 +166,8 @@ func (h *Handler) syncKnownTrack(path string) bool {
 /*
 Function:	addTrack
 Purpose:	add a file the library doesn't have: to the requested track waiting for it, or as a
-new track, on the album named after its folder. Returns false when it couldn't be added
+new track, on the album named after its folder. A requested track that never had a file
+completes its requests and tells those following it. Returns false when it couldn't be added
 Params:
   - musicRoot: the Music folder
   - path: the track's file
@@ -185,15 +186,20 @@ func (h *Handler) addTrack(musicRoot, path, artist, albumName string) bool {
 	// the same artist first. Tracks with a file are never matched, so two songs with the same
 	// title stay apart
 	var mediaItemID string
+	// a track that never had a file is news to whoever asked for it; one whose artist folder was
+	// only gone for a while isn't
+	var neverHadFile bool
 	err := h.db.QueryRow(
-		`SELECT mi.id FROM media_items mi
+		`SELECT mi.id, mm.first_file_at IS NULL FROM media_items mi
 		LEFT JOIN music_metadata mm ON mm.media_item_id = mi.id
 		WHERE mi.type = 'music_track' AND COALESCE(mm.file_path, '') = ''
 		AND LOWER(mi.title) IN (LOWER($1), LOWER($2))
 		ORDER BY LOWER(COALESCE(mm.artist, '')) = LOWER($3) DESC
 		LIMIT 1`,
 		title, fileName, artist,
-	).Scan(&mediaItemID)
+	).Scan(&mediaItemID, &neverHadFile)
+	// a brand-new track has nobody following it, so it needs no notification
+	matched := err == nil
 	if errors.Is(err, sql.ErrNoRows) {
 		err = h.db.QueryRow(
 			`INSERT INTO media_items (type, title) VALUES ('music_track', $1) RETURNING id`,
@@ -232,6 +238,9 @@ func (h *Handler) addTrack(musicRoot, path, artist, albumName string) bool {
 	}
 	h.fillAlbumYear(albumID, tags.Year)
 	h.syncTrackCover(mediaItemID, path, &albumID)
+	if matched && neverHadFile {
+		h.notifyAdded(mediaItemID, 1)
+	}
 	return true
 }
 

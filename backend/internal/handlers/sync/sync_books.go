@@ -67,8 +67,9 @@ func (h *Handler) syncManga() error {
 			}
 		}
 
-		h.addChapters(mediaItemID, title, mangaDir)
+		added := h.addChapters(mediaItemID, title, mangaDir)
 		tracking.PartsAdded(h.db, mediaItemID)
+		h.notifyAdded(mediaItemID, added)
 	}
 	return nil
 }
@@ -153,13 +154,15 @@ func (h *Handler) matchManga(folder string) (mediaItemID, title string, err erro
 
 /*
 Function:	addChapters
-Purpose:	walk a manga's folder and add the chapter archives the library doesn't have
+Purpose:	walk a manga's folder and add the chapter archives the library doesn't have. Returns
+how many chapters were added
 Params:
   - mediaItemID: the manga
   - title: its title, which chapter names often start with
   - mangaDir: its folder
 */
-func (h *Handler) addChapters(mediaItemID, title, mangaDir string) {
+func (h *Handler) addChapters(mediaItemID, title, mangaDir string) int {
+	added := 0
 	filepath.WalkDir(mangaDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -182,14 +185,22 @@ func (h *Handler) addChapters(mediaItemID, title, mangaDir string) {
 		if known {
 			return nil
 		}
-		h.db.Exec(
+		res, err := h.db.Exec(
 			`INSERT INTO manga_chapters (media_item_id, chapter_number, title, file_path, page_count, created_at)
 			VALUES ($1, $2, NULLIF($3, ''), $4, $5, NOW())
 			ON CONFLICT (media_item_id, chapter_number) DO NOTHING`,
 			mediaItemID, chapter.Value, chapter.Title, path, mangafiles.PageCount(path),
 		)
+		if err != nil {
+			logger.Warn("failed to add chapter %s: %s", path, err.Error())
+			return nil
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			added++
+		}
 		return nil
 	})
+	return added
 }
 
 /*
@@ -267,8 +278,11 @@ func (h *Handler) syncLightNovels() error {
 			}
 		}
 
-		h.addVolumes(mediaItemID, folder, files)
+		added := h.addVolumes(mediaItemID, folder, files)
 		tracking.PartsAdded(h.db, mediaItemID)
+		// new volumes complete the open requests too; CompleteByHand still covers a request
+		// made for volumes the library already had
+		h.notifyAdded(mediaItemID, added)
 		downloader.CompleteByHand(h.db, mediaItemID)
 	}
 	return nil
@@ -380,13 +394,15 @@ func (h *Handler) saveLightNovel(folder, mediaItemID string, lightNovel *anilist
 /*
 Function:	addVolumes
 Purpose:	add the epub volumes in a light novel's folder the library doesn't have, taking the
-cover from volume 1 when the title has none
+cover from volume 1 when the title has none. Returns how many volumes had a file for the first
+time (a moved or renamed one already had)
 Params:
   - mediaItemID: the light novel
   - folder: its folder
   - files: the folder's entries
 */
-func (h *Handler) addVolumes(mediaItemID, folder string, files []os.DirEntry) {
+func (h *Handler) addVolumes(mediaItemID, folder string, files []os.DirEntry) int {
+	added := 0
 	for _, file := range files {
 		if filepath.Ext(file.Name()) != ".epub" {
 			continue
@@ -406,15 +422,23 @@ func (h *Handler) addVolumes(mediaItemID, folder string, files []os.DirEntry) {
 			continue
 		}
 		var volumeID string
+		var first bool
+		// prev is read before the upsert, so it says whether the volume ever had a file
 		if err := h.db.QueryRow(
-			`INSERT INTO light_novel_volumes (media_item_id, volume_number, title, file_path)
+			`WITH prev AS (
+				SELECT first_file_at FROM light_novel_volumes WHERE media_item_id = $1 AND volume_number = $2
+			)
+			INSERT INTO light_novel_volumes (media_item_id, volume_number, title, file_path)
 			VALUES ($1, $2, $3, $4)
 			ON CONFLICT (media_item_id, volume_number) DO UPDATE SET file_path = EXCLUDED.file_path
-			RETURNING id`,
+			RETURNING id, NOT EXISTS (SELECT 1 FROM prev WHERE first_file_at IS NOT NULL)`,
 			mediaItemID, volumeNum, file.Name(), filePath,
-		).Scan(&volumeID); err != nil {
+		).Scan(&volumeID, &first); err != nil {
 			logger.Warn("failed to insert or update volume for %s: %v", file.Name(), err)
 			continue
+		}
+		if first {
+			added++
 		}
 
 		if volumeNum == 1 {
@@ -431,4 +455,5 @@ func (h *Handler) addVolumes(mediaItemID, folder string, files []os.DirEntry) {
 			}
 		}
 	}
+	return added
 }

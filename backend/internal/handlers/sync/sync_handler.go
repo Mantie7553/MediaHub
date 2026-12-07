@@ -6,6 +6,7 @@ import (
 	"github.com/Mantie7553/MediaHub/backend/internal/clients/anilist"
 	"github.com/Mantie7553/MediaHub/backend/internal/clients/arr"
 	"github.com/Mantie7553/MediaHub/backend/internal/clients/mangadex"
+	"github.com/Mantie7553/MediaHub/backend/internal/notify"
 )
 
 type Handler struct {
@@ -16,6 +17,8 @@ type Handler struct {
 	anilist  *anilist.AnilistClient
 	runner   runner
 	items    keyedLocks // one sync of a series or movie at a time, webhook or full sync
+	// tells users a title got parts that never had a file before
+	arrived func(mediaItemID string, added int)
 }
 
 func NewHandler(db *sql.DB) *Handler {
@@ -25,5 +28,20 @@ func NewHandler(db *sql.DB) *Handler {
 		radarr:   arr.NewArrClient("RADARR_URL", "RADARR_API_KEY"),
 		mangadex: mangadex.NewMangaDexClient("MANGADEX_URL"),
 		anilist:  anilist.NewAnilistClient(""),
+		arrived:  func(id string, added int) { notify.TitleArrived(db, id, added) },
+	}
+}
+
+/*
+Function:	notifyAdded
+Purpose:	tell users a title got new parts, when a sync found any. Parts whose file only came back
+(downloaded again, a share mounted again, a rename) aren't counted: see first_file_at
+Params:
+  - mediaItemID: the title
+  - added: how many of its parts had a file for the first time
+*/
+func (h *Handler) notifyAdded(mediaItemID string, added int) {
+	if added > 0 && h.arrived != nil {
+		h.arrived(mediaItemID, added)
 	}
 }

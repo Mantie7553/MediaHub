@@ -38,8 +38,9 @@ func ByHand(mediaType string) bool {
 /*
 Function:	CompleteByHand
 Purpose:	mark the approved requests for a title an admin downloads by hand complete, once it has
-volumes, and tell their requesters it's ready. For the library sync, which can't tell new
-volumes apart: an upload tells everyone following the title with notify.TitleArrived instead
+volumes, and tell their requesters it's ready. For the library sync, covering a request made
+for volumes the library already had: new volumes (synced or uploaded) tell everyone following
+the title with notify.TitleArrived
 Params:
   - db: the database
   - mediaItemID: the title
