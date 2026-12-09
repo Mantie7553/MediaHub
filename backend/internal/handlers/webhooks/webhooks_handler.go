@@ -173,17 +173,17 @@ page and shares the one notification its download already has
 Params:
   - table, column: where MediaHub links its titles to the app's ids, never user input
   - arrID: the series or movie id in Sonarr / Radarr
-  - mediaType: anime or movie
+  - mediaType: anime for a Sonarr series, movie for a Radarr movie
   - title: the name the app gave, for one MediaHub doesn't have yet
   - body: what was grabbed
 */
 func (h *Handler) notifyGrabbed(table, column string, arrID int, mediaType, title, body string) {
-	var mediaItemID, known sql.NullString
+	var mediaItemID, known, knownType sql.NullString
 	err := h.db.QueryRow(
-		`SELECT mi.id, mi.title FROM `+table+` x JOIN media_items mi ON mi.id = x.media_item_id
+		`SELECT mi.id, mi.title, mi.type::text FROM `+table+` x JOIN media_items mi ON mi.id = x.media_item_id
 		WHERE x.`+column+` = $1 LIMIT 1`,
 		arrID,
-	).Scan(&mediaItemID, &known)
+	).Scan(&mediaItemID, &known, &knownType)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		logger.Warn("looking up %s %d to notify about its grab: %s", column, arrID, err.Error())
 	}
@@ -194,7 +194,12 @@ func (h *Handler) notifyGrabbed(table, column string, arrID int, mediaType, titl
 		title = "Something"
 	}
 	key := mediaType + ":" + strconv.Itoa(arrID)
-	notify.Grabbed(h.db, mediaItemID.String, mediaType, title, "grab:"+key, body)
+	// a Sonarr series is anime or a regular show: the title's own type links to its page
+	linkType := mediaType
+	if knownType.Valid {
+		linkType = knownType.String
+	}
+	notify.Grabbed(h.db, mediaItemID.String, linkType, title, "grab:"+key, body)
 }
 
 /*

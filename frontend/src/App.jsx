@@ -60,6 +60,8 @@ function App() {
           <Route path="/discover" element={<Discover />} />
           <Route path="/settings" element={<SettingsPage/>} />
           <Route path="/anime/:id" element={<AnimeDetailsPage/>} />
+          {/* regular shows are series like anime, on the same page without the anime-only parts */}
+          <Route path="/tv/:id" element={<AnimeDetailsPage/>} />
           <Route path='/albums/:id' element={<AlbumDetailsPage/>}/>
           <Route path='/playlists/:id' element={<CollectionPage/>}/>
           <Route path='/collections/:id' element={<CollectionPage/>}/>

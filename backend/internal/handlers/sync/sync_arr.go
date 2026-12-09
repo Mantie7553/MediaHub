@@ -159,12 +159,19 @@ func (h *Handler) syncSeries(s arr.SonarrSeries, maps arr.AnimeMaps) error {
 		// a title saved from one of the series' seasons, or one Sonarr forgot and has again
 		mediaItemID, syncedAt, err = h.titleOfSeries(s.TvdbID, maps)
 	}
+	isAnime := arr.IsAnimeSeries(s, maps)
 	if errors.Is(err, sql.ErrNoRows) {
+		kind := "tv"
+		// without Fribb's list a series can't be told from anime unless Sonarr says so, and anime
+		// is where every series went before regular shows had a type
+		if isAnime || !maps.Loaded() {
+			kind = "anime"
+		}
 		err = h.db.QueryRow(
-			`INSERT INTO media_items (type, title, cover_image_url, description, release_date)
-			VALUES ('anime', $1, $2, $3, $4)
+			`INSERT INTO media_items (type, title, cover_image_url, description, release_date, is_anime)
+			VALUES ($1, $2, $3, $4, $5, $1 = 'anime')
 			RETURNING id`,
-			s.Title, utils.NullString(s.PosterURL()), utils.NullString(s.Overview), releaseDate,
+			kind, s.Title, utils.NullString(s.PosterURL()), utils.NullString(s.Overview), releaseDate,
 		).Scan(&mediaItemID)
 		if err != nil {
 			return fmt.Errorf("creating media item: %w", err)
@@ -184,6 +191,9 @@ func (h *Handler) syncSeries(s arr.SonarrSeries, maps arr.AnimeMaps) error {
 	}
 
 	h.setTvdbID(mediaItemID, s.TvdbID)
+	if !isAnime && maps.Loaded() {
+		h.moveToTV(mediaItemID, s.Title)
+	}
 
 	anilistID, mapped := maps.TvdbToAnilist[s.TvdbID]
 	if s.TvdbID > 0 && mapped {
@@ -321,7 +331,7 @@ func (h *Handler) titleOfSeries(tvdbID int, maps arr.AnimeMaps) (string, *time.T
 		return "", nil, sql.ErrNoRows
 	}
 	err := h.db.QueryRow(
-		`SELECT id, metadata_synced_at FROM media_items WHERE type = 'anime' AND tvdb_id = $1`, tvdbID,
+		`SELECT id, metadata_synced_at FROM media_items WHERE type IN ('anime', 'tv') AND tvdb_id = $1`, tvdbID,
 	).Scan(&id, &syncedAt)
 	if !errors.Is(err, sql.ErrNoRows) {
 		return id, syncedAt, err
@@ -418,10 +428,34 @@ func (h *Handler) setTvdbID(mediaItemID string, tvdbID int) {
 	}
 	if _, err := h.db.Exec(
 		`UPDATE media_items SET tvdb_id = $1 WHERE id = $2 AND tvdb_id IS DISTINCT FROM $1
-		AND NOT EXISTS (SELECT 1 FROM media_items o WHERE o.type = 'anime' AND o.tvdb_id = $1 AND o.id <> $2)`,
+		AND NOT EXISTS (SELECT 1 FROM media_items o WHERE o.type IN ('anime', 'tv') AND o.tvdb_id = $1 AND o.id <> $2)`,
 		tvdbID, mediaItemID,
 	); err != nil {
 		logger.Error("failed to save TVDB id %d of %s: %s", tvdbID, mediaItemID, err.Error())
+	}
+}
+
+/*
+Function:	moveToTV
+Purpose:	make an anime title a regular show. Before shows had a type of their own every Sonarr
+series was saved as anime; one that is neither in Fribb's list, linked by an admin, nor added to
+Sonarr as anime moves once. A title saved from AniList stays anime
+Params:
+  - mediaItemID: the series
+  - title: for log messages
+*/
+func (h *Handler) moveToTV(mediaItemID, title string) {
+	res, err := h.db.Exec(
+		`UPDATE media_items SET type = 'tv', is_anime = false, updated_at = NOW()
+		WHERE id = $1 AND type = 'anime' AND external_source IS DISTINCT FROM 'anilist'`,
+		mediaItemID,
+	)
+	if err != nil {
+		logger.Error("failed to move %s to TV shows: %s", title, err.Error())
+		return
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		logger.Info("moved %s from anime to TV shows", title)
 	}
 }
 
@@ -494,11 +528,13 @@ func (h *Handler) syncMovie(m arr.RadarrMovie, maps arr.AnimeMaps) error {
 		mediaItemID, syncedAt, err = h.titleOfMovie(m.TmdbID, maps)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
+		_, mapped := maps.TmdbToAnilist[m.TmdbID]
 		err = h.db.QueryRow(
-			`INSERT INTO media_items (type, title, cover_image_url, description, release_date)
-			VALUES ('movie', $1, $2, $3, $4)
+			`INSERT INTO media_items (type, title, cover_image_url, description, release_date, is_anime)
+			VALUES ('movie', $1, $2, $3, $4, $5)
 			RETURNING id`,
 			m.Title, utils.NullString(m.PosterURL()), utils.NullString(m.Overview), utils.NullString(m.ReleaseDate()),
+			m.TmdbID > 0 && mapped,
 		).Scan(&mediaItemID)
 		if err != nil {
 			return fmt.Errorf("creating media item: %w", err)
@@ -520,6 +556,9 @@ func (h *Handler) syncMovie(m arr.RadarrMovie, maps arr.AnimeMaps) error {
 	h.setTmdbID(mediaItemID, m.TmdbID)
 
 	anilistID, mapped := maps.TmdbToAnilist[m.TmdbID]
+	if m.TmdbID > 0 && mapped {
+		h.db.Exec(`UPDATE media_items SET is_anime = true WHERE id = $1 AND NOT is_anime`, mediaItemID)
+	}
 	enrich := m.TmdbID > 0 && mapped && needsEnrichment(syncedAt, time.Now())
 	// Radarr's genres are the baseline; AniList's replace them below, and a movie enriched
 	// recently keeps the ones it has

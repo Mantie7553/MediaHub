@@ -5,6 +5,7 @@ export const OPEN_PROGRESS_MAX = 999
 
 const PARTS = {
     anime: { label: "Episodes watched", short: "E" },
+    tv: { label: "Episodes watched", short: "E" },
     manga: { label: "Chapters read", short: "Ch " },
     light_novel: { label: "Volumes read", short: "Vol " },
 }

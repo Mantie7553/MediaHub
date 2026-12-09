@@ -59,7 +59,8 @@ export default function TypeHomePage({ pageKey }) {
     const featuredPlaylists = matching(featured.data.filter(c => c.kind === "playlist"));
     const artists = matching(artistPlaylists.data);
 
-    const discoverLink = `/discover?type=${page.discover}`;
+    // a type with no Discover tab of its own (yet) opens Discover as it was left
+    const discoverLink = page.discover ? `/discover?type=${page.discover}` : "/discover";
     const mineEmpty = searching ? `None of your ${page.noun} match "${searchText}"` : `No ${page.noun} tracked yet`;
     const availableEmpty = searching ? `No ${page.noun} match "${searchText}"` : `No ${page.noun} available yet`;
     const availableHint = searching ? undefined : "Titles show up here once they finish downloading.";

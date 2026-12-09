@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Mantie7553/MediaHub/backend/internal/notify"
+	"github.com/Mantie7553/MediaHub/backend/internal/platform/mediatype"
 	"github.com/Mantie7553/MediaHub/backend/internal/tracking"
 	"net/http"
 	"os"
@@ -396,7 +397,8 @@ func (h *Handler) titleOf(w http.ResponseWriter, id, mediaType string) (string, 
 	if utils.InternalError(w, err) {
 		return "", false
 	}
-	if actual != mediaType {
+	// an episode goes into either kind of series
+	if actual != mediaType && !(mediaType == mediatype.Anime && mediatype.IsSeries(actual)) {
 		utils.Error(w, http.StatusBadRequest, fmt.Sprintf("this is %s, not %s", withArticle(actual), withArticle(mediaType)))
 		return "", false
 	}

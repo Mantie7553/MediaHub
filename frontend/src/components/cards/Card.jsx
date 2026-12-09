@@ -103,7 +103,8 @@ function mediaInfo(item) {
     let meta = null;
     let progressPct = 0;
     switch(item.media_type ?? item.type) {
-        case "anime": {
+        case "anime":
+        case "tv": {
             const season = item.active_season ? `S${item.active_season}` : null
             const total = item.season_total
             const episodes = item.season_watched ?? null
@@ -113,7 +114,7 @@ function mediaInfo(item) {
                 : item.seasons > 1 ? `${item.seasons} seasons`
                 : (item.release_date ? Format.year(item.release_date) : null)
             progressPct = total ? Math.round((episodes / total) * 100) : 0
-            path = "/anime/"
+            path = (item.media_type ?? item.type) === "tv" ? "/tv/" : "/anime/"
             break
         }
         case "light_novel":

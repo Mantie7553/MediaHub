@@ -18,7 +18,7 @@ describe("home pages", () => {
     })
 
     it("matches the values the server accepts", () => {
-        expect(homePages.map(page => page.key)).toEqual(["overview", "anime", "movie", "manga", "music", "light_novel"])
+        expect(homePages.map(page => page.key)).toEqual(["overview", "anime", "tv", "movie", "manga", "music", "light_novel"])
     })
 
     it("finds the home page for a Discover tab", () => {

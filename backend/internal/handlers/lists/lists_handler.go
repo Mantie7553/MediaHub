@@ -150,7 +150,7 @@ func (h *Handler) GetAll(w http.ResponseWriter, r *http.Request) {
 		FROM episodes e
 		LEFT JOIN user_anime_progress p ON p.episode_id = e.id AND p.user_id = ums.user_id
 		WHERE e.media_item_id = mi.id
-		HAVING mi.type = 'anime'
+		HAVING mi.type IN ('anime', 'tv')
 		UNION ALL
 		SELECT COUNT(*) FILTER (WHERE p.completed), COUNT(*),
 			COALESCE((SELECT total_chapters FROM manga_metadata WHERE media_item_id = mi.id), 0)
@@ -165,7 +165,7 @@ func (h *Handler) GetAll(w http.ResponseWriter, r *http.Request) {
 		LEFT JOIN light_novel_progress p ON p.volume_id = v.id AND p.user_id = ums.user_id
 		WHERE v.media_item_id = mi.id
 		HAVING mi.type = 'light_novel'
-	) parts ON mi.type IN ('anime', 'manga', 'light_novel')
+	) parts ON mi.type IN ('anime', 'tv', 'manga', 'light_novel')
 	WHERE ums.user_id = $1 AND ums.media_item_id IS NOT NULL
 
 	UNION ALL

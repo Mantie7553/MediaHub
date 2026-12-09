@@ -31,7 +31,7 @@ export function wishlistedId(keys, item) {
 
 // the title types wishlisting asks to download (matches downloader.WishlistDownloads). Light
 // novels are then downloaded by an admin
-export const WISHLIST_TYPES = ["anime", "movie", "manga", "light_novel"]
+export const WISHLIST_TYPES = ["anime", "tv", "movie", "manga", "light_novel"]
 
 /**
  * What to tell the user after wishlisting a title, from what the server did about downloading

@@ -17,7 +17,7 @@ Params:
 */
 func WishlistDownloads(mediaType string) bool {
 	switch mediaType {
-	case "anime", "movie", "manga", "light_novel":
+	case "anime", "tv", "movie", "manga", "light_novel":
 		return true
 	}
 	return false

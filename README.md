@@ -95,7 +95,7 @@ What the first-run `bootstrap` container sets up (re-running it changes nothing)
   - the custom formats and the **Anime** quality profile from `deploy/bootstrap/arr-settings.json`
 - In Prowlarr: Sonarr and Radarr as apps.
 
-**The Anime profile.** MediaHub adds every series and movie with this profile; set `SONARR_QUALITY_PROFILE`/`RADARR_QUALITY_PROFILE` to use a different one. Series are added as the *anime* type, so Sonarr searches by absolute episode number. The profile aims for one file with Japanese audio, English subtitles *and* an English dub, so each user can pick in the player:
+**The Anime profile.** MediaHub adds anime series and movies with this profile; set `SONARR_QUALITY_PROFILE`/`RADARR_QUALITY_PROFILE` to use a different one. Anime series are added as the *anime* type, so Sonarr searches by absolute episode number. Regular shows (type *standard*) and movies use `SONARR_TV_QUALITY_PROFILE`/`RADARR_MOVIE_QUALITY_PROFILE`, or the app's first profile when unset. A Sonarr series counts as anime when Fribb's list maps it to AniList, an admin attached it, or it's the *anime* type in Sonarr; every other series shows on the TV Shows page. The profile aims for one file with Japanese audio, English subtitles *and* an English dub, so each user can pick in the player:
 
 | Release | Format score |
 |---|---|

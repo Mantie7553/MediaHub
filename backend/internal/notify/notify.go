@@ -185,6 +185,8 @@ func DetailsLink(mediaType, mediaItemID, albumID string) string {
 	switch mediaType {
 	case "anime":
 		return "/anime/" + mediaItemID
+	case "tv":
+		return "/tv/" + mediaItemID
 	case "movie":
 		return "/movies/" + mediaItemID
 	case "manga":

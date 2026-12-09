@@ -26,7 +26,7 @@ export function itemKind(item) {
  */
 export function canHold(kind, item) {
     if (kind === "playlist") return item === "music_track" || item === "album"
-    if (kind === "collection") return ["anime", "movie", "manga", "light_novel", "music_track", "album", "playlist"].includes(item)
+    if (kind === "collection") return ["anime", "tv", "movie", "manga", "light_novel", "music_track", "album", "playlist"].includes(item)
     return false
 }
 

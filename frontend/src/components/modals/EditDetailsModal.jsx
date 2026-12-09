@@ -15,6 +15,10 @@ const typeFields = {
         { key: "studio", label: "Studio" },
         { key: "status", label: "Status", options: ["airing", "finished", "upcoming"] },
     ],
+    tv: [
+        { key: "studio", label: "Network / studio" },
+        { key: "status", label: "Status", options: ["airing", "finished", "upcoming"] },
+    ],
     movie: [
         { key: "director", label: "Director" },
         { key: "runtime_mins", label: "Runtime (minutes)", number: true },

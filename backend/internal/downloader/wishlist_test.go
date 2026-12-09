@@ -4,7 +4,7 @@ import "testing"
 
 func TestWishlistDownloads(t *testing.T) {
 	for typ, want := range map[string]bool{
-		"anime": true, "movie": true, "manga": true,
+		"anime": true, "tv": true, "movie": true, "manga": true,
 		// requested, then downloaded by an admin
 		"light_novel": true,
 		// requested from Discover

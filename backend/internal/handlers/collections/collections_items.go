@@ -3,6 +3,7 @@ package collections
 import (
 	"database/sql"
 	"errors"
+	"github.com/Mantie7553/MediaHub/backend/internal/platform/mediatype"
 	"net/http"
 
 	"github.com/Mantie7553/MediaHub/backend/internal/platform/auth"
@@ -119,11 +120,11 @@ func (h *Handler) AddItem(w http.ResponseWriter, r *http.Request) {
 		utils.Error(w, http.StatusBadRequest, holdMessage(c.kind, err))
 		return
 	}
-	if req.SeasonNumber != nil && kind != "anime" {
+	if req.SeasonNumber != nil && !mediatype.IsSeries(kind) {
 		utils.Error(w, http.StatusBadRequest, errSeasonOfWhat.Error())
 		return
 	}
-	if kind == "anime" {
+	if mediatype.IsSeries(kind) {
 		problem, status, err := checkSeason(tx, id, itemID, req.SeasonNumber)
 		if utils.InternalError(w, err) {
 			return

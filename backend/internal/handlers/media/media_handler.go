@@ -102,7 +102,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 
 	// add in the specific types metadata
 	switch req.Type {
-	case "anime":
+	case "anime", "tv":
 		_, err = tx.Exec(
 			`INSERT INTO anime_metadata (media_item_id, studio, status, genres)
 			 VALUES ($1, $2, $3, $4)`,
@@ -159,7 +159,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		)
 
 	default:
-		utils.Error(w, http.StatusBadRequest, "invalid media type, must be one of: anime, movie, music_track, manga")
+		utils.Error(w, http.StatusBadRequest, "invalid media type, must be one of: anime, tv, movie, music_track, manga")
 		return
 	}
 
@@ -187,14 +187,21 @@ func (h *Handler) GetAll(w http.ResponseWriter, r *http.Request) {
 	// get the medias type from the URL
 	mediaType := r.URL.Query().Get("type")
 	available := r.URL.Query().Get("available")
+	// anime=false leaves anime films off the Movies page, anime=true keeps only them
+	anime := r.URL.Query().Get("anime")
 
 	conditions := []string{}
 	args := []any{}
 	items := []MediaItem{}
 
 	if mediaType != "" {
-		conditions = append(conditions, fmt.Sprintf("type = $%d", len(args)+1))
+		conditions = append(conditions, fmt.Sprintf("mi.type = $%d", len(args)+1))
 		args = append(args, mediaType)
+	}
+
+	if anime == "true" || anime == "false" {
+		conditions = append(conditions, fmt.Sprintf("mi.is_anime = $%d", len(args)+1))
+		args = append(args, anime == "true")
 	}
 
 	if available == "true" {
@@ -205,7 +212,7 @@ func (h *Handler) GetAll(w http.ResponseWriter, r *http.Request) {
 		OR EXISTS (SELECT 1 FROM music_metadata WHERE media_item_id = mi.id AND file_path IS NOT NULL))`)
 	}
 
-	queryString := `SELECT mi.id, mi.type, mi.title, mi.description, mi.cover_image_url, mi.release_date, mi.external_id, mi.external_source, mi.created_at, mm.artist
+	queryString := `SELECT mi.id, mi.type, mi.title, mi.description, mi.cover_image_url, mi.release_date, mi.external_id, mi.external_source, mi.created_at, mm.artist, mi.is_anime
 	FROM media_items mi
 	LEFT JOIN music_metadata mm ON mm.media_item_id = mi.id`
 
@@ -226,7 +233,7 @@ func (h *Handler) GetAll(w http.ResponseWriter, r *http.Request) {
 		err := rows.Scan(
 			&item.ID, &item.Type, &item.Title, &item.Description,
 			&item.CoverImageURL, &item.ReleaseDate, &item.ExternalID,
-			&item.ExternalSource, &item.CreatedAt, &item.Artist,
+			&item.ExternalSource, &item.CreatedAt, &item.Artist, &item.IsAnime,
 		)
 
 		if utils.InternalError(w, err) {
@@ -265,14 +272,14 @@ func (h *Handler) GetSpecific(w http.ResponseWriter, r *http.Request) {
 
 	queryString := `SELECT id, type, title, description, 
 		cover_image_url, release_date, external_id, 
-		external_source, created_at, locked_fields
+		external_source, created_at, locked_fields, is_anime
 		FROM media_items WHERE id = $1`
 
 	// look for the media item
 	err := h.db.QueryRow(queryString, mediaId).Scan(
 		&item.ID, &item.Type, &item.Title, &item.Description,
 		&item.CoverImageURL, &item.ReleaseDate, &item.ExternalID,
-		&item.ExternalSource, &item.CreatedAt, pq.Array(&lockedFields),
+		&item.ExternalSource, &item.CreatedAt, pq.Array(&lockedFields), &item.IsAnime,
 	)
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -291,7 +298,7 @@ func (h *Handler) GetSpecific(w http.ResponseWriter, r *http.Request) {
 
 	// get the appropriate metadata for the media type
 	switch item.Type {
-	case "anime":
+	case "anime", "tv":
 		var meta AnimeMetadata
 		err := h.db.QueryRow(
 			`SELECT am.studio, am.status, am.genres,

@@ -156,7 +156,7 @@ export const playlistSorts = [
 ]
 
 // what each kind of entry in a collection sorts under "Type"
-const TYPE_ORDER = ["anime", "movie", "manga", "light_novel", "album", "music_track", "playlist"]
+const TYPE_ORDER = ["anime", "tv", "movie", "manga", "light_novel", "album", "music_track", "playlist"]
 
 /** What's in a collection. "Custom order" is the owner's own */
 export const collectionEntrySorts = [

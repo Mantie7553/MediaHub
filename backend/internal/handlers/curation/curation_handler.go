@@ -53,7 +53,9 @@ var metaFields = map[string]struct {
 	table  string
 	fields []string
 }{
-	"anime":       {"anime_metadata", []string{locks.Genres, locks.Studio, locks.Status}},
+	"anime": {"anime_metadata", []string{locks.Genres, locks.Studio, locks.Status}},
+	// regular shows keep their details in anime_metadata too
+	"tv":          {"anime_metadata", []string{locks.Genres, locks.Studio, locks.Status}},
 	"movie":       {"movie_metadata", []string{locks.Genres, locks.Director, locks.RuntimeMins}},
 	"manga":       {"manga_metadata", []string{locks.Genres, locks.Status, locks.TotalChapters}},
 	"light_novel": {"light_novel_metadata", []string{locks.Genres, locks.Author, locks.TotalVolumes}},
@@ -63,6 +65,7 @@ var metaFields = map[string]struct {
 // the statuses each type's column (an enum) takes
 var statuses = map[string][]string{
 	"anime": {"airing", "finished", "upcoming"},
+	"tv":    {"airing", "finished", "upcoming"},
 	"manga": {"ongoing", "completed", "hiatus"},
 }
 

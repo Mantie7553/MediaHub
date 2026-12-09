@@ -13,7 +13,7 @@ import (
 var languageCodeRe = regexp.MustCompile(`^[a-z]{3}$`)
 
 // the pages "/" can open, matching the users.home_page check
-var homePages = []string{"overview", "anime", "movie", "manga", "music", "light_novel"}
+var homePages = []string{"overview", "anime", "tv", "movie", "manga", "music", "light_novel"}
 
 type preferences struct {
 	// a language code, or "default" for the track the file marks as default

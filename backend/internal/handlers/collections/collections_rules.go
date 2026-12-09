@@ -79,7 +79,7 @@ func canHold(kind, item string) error {
 		}
 	case kindCollection:
 		switch item {
-		case "anime", "movie", "manga", "light_novel", "music_track", "album", kindPlaylist:
+		case "anime", "tv", "movie", "manga", "light_novel", "music_track", "album", kindPlaylist:
 			return nil
 		case kindCollection:
 			// no collection in a collection, so they can never loop
