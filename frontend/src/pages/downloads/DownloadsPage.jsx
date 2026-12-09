@@ -13,6 +13,7 @@ import NoteModal from "../../components/modals/NoteModal";
 import RecordsPanel from "./RecordsPanel";
 import SubmissionsPanel from "./SubmissionsPanel";
 import NovelSiteButton from "../../components/NovelSiteButton";
+import useLinkedRecord from "./useLinkedRecord";
 
 // pending requests first, the rest newest first
 const byPendingThenNewest = (a, b) =>
@@ -25,7 +26,7 @@ const requestTitle = item => item.media_title || item.title_override || "Unknown
 
 /**
  * Downloads and requests page layout. ?request=<id> or ?job=<id>, from a notification, picks
- * that record out
+ * that record out, switching to the Archived view when it has been archived since
  * @returns
  */
 export default function DownloadsPage() {
@@ -34,8 +35,10 @@ export default function DownloadsPage() {
     const linkedJob = params.get("job");
     const [requestsArchived, setRequestsArchivedView] = useState(false);
     const [jobsArchived, setJobsArchivedView] = useState(false);
-    const { requests, loading: rLoading, error: rError, refetch: refetchRequests } = useAdminRequests(requestsArchived)
-    const { jobs, loading: jLoading, error: jError, pollError: jPollError, refetch: refetchJobs } = useJobs(jobsArchived);
+    const { requests, loading: rLoading, error: rError, fresh: rFresh, refetch: refetchRequests } = useAdminRequests(requestsArchived)
+    const { jobs, loading: jLoading, error: jError, pollError: jPollError, fresh: jFresh, refetch: refetchJobs } = useJobs(jobsArchived);
+    const requestGone = useLinkedRecord(linkedRequest, requests, rFresh, setRequestsArchivedView);
+    const jobGone = useLinkedRecord(linkedJob, jobs, jFresh, setJobsArchivedView);
     const [selectedRequest, setSelectedRequest] = useState(null);
     const [busyId, setBusyId] = useState(null);
     const modalRef = useRef(null);
@@ -106,6 +109,7 @@ export default function DownloadsPage() {
                 titleOf={requestTitle}
                 onArchive={archiveRequests}
                 highlightId={linkedRequest}
+                highlightGone={requestGone}
                 empty={{ icon: Inbox, title: "No requests yet", hint: "Requests people make from Discover show up here for approval." }}
                     columns={[
                         { key: "media_title", header: "Title", primary: true, render: (_, item) => <div className="min-w-0">
@@ -155,6 +159,7 @@ export default function DownloadsPage() {
                 titleOf={job => job.media_title}
                 onArchive={archiveJobs}
                 highlightId={linkedJob}
+                highlightGone={jobGone}
                 rowKey={job => job.id ?? `${job.media_title}-${job.handler}`}
                 empty={{ icon: Download, title: "No downloads running", hint: "Approved requests appear here while they download." }}
                     columns={[

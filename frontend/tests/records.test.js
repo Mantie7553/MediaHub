@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { filterRecords, statusCounts } from "../src/utils/records"
+import { filterRecords, linkedRecordMissing, statusCounts } from "../src/utils/records"
 
 const items = [
     { id: 1, status: "failed", title: "Frieren" },
@@ -38,5 +38,32 @@ describe("filtering records", () => {
 
     it("treats a missing title as empty", () => {
         expect(filterRecords([{ status: "failed" }], "all", "x", () => null)).toEqual([])
+    })
+})
+
+describe("linked record missing", () => {
+    const list = [{ id: "a" }, { id: "b" }]
+
+    it("is false with nothing linked", () => {
+        expect(linkedRecordMissing(list, null, true)).toBe(false)
+    })
+
+    it("is false while the list isn't fresh", () => {
+        expect(linkedRecordMissing(list, "z", false)).toBe(false)
+    })
+
+    it("is false when the record is in the list", () => {
+        expect(linkedRecordMissing(list, "b", true)).toBe(false)
+    })
+
+    it("is true when a fresh list doesn't have it", () => {
+        expect(linkedRecordMissing(list, "z", true)).toBe(true)
+        expect(linkedRecordMissing([], "z", true)).toBe(true)
+    })
+
+    it("uses the given row key", () => {
+        const jobs = [{ ref: "x" }]
+        expect(linkedRecordMissing(jobs, "x", true, job => job.ref)).toBe(false)
+        expect(linkedRecordMissing(jobs, "y", true, job => job.ref)).toBe(true)
     })
 })

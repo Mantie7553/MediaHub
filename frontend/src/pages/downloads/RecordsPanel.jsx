@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Archive, ArchiveRestore, Search, WifiOff } from "lucide-react"
+import { Archive, ArchiveRestore, SearchX, Search, WifiOff } from "lucide-react"
 import DataTable, { Panel } from "../../components/DataTable"
 import SegmentedTabs from "../../components/SegmentedTabs"
 import TextField from "../../components/TextField"
@@ -37,9 +37,10 @@ const views = [
  * @param {function} rowKey picks a record's key
  * @param {string} highlightId a record to pick out, like one a notification links to: the filters
  *  are cleared so it shows
+ * @param {boolean} highlightGone neither view has that record any more
  */
 export default function RecordsPanel({ title, icon, meta, items, loading, error, pollError, onRetry,
-    archived, onArchivedChange, statuses, titleOf, columns, onArchive, noun, empty, rowKey, highlightId }) {
+    archived, onArchivedChange, statuses, titleOf, columns, onArchive, noun, empty, rowKey, highlightId, highlightGone }) {
     const [status, setStatus] = useState("all")
     const [query, setQuery] = useState("")
     // a new record to pick out clears the filters, so it isn't hidden by them
@@ -119,6 +120,9 @@ export default function RecordsPanel({ title, icon, meta, items, loading, error,
         actions={<SegmentedTabs options={views} value={archived ? "archived" : "active"}
             onChange={key => onArchivedChange(key === "archived")} label={`${title} view`} bleed={false}/>}
     >
+        {highlightGone && <p className="flex items-center gap-2 text-xs text-base-content/60 mb-3" role="status">
+            <SearchX size={14}/> The linked {noun} no longer exists.
+        </p>}
         {pollError && <p className="flex items-center gap-2 text-xs text-warning mb-3" role="status">
             <WifiOff size={14}/> Lost connection, retrying: {errorMessage(pollError)}
         </p>}
