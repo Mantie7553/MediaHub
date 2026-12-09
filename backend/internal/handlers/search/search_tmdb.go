@@ -202,6 +202,9 @@ func (h *Handler) fillTmdb(mediaItemID, mediaType string, save *tmdbSave) error 
 			logger.Warn("anime maps unavailable for TMDB movie %d: %v", save.id, err)
 		}
 		_, isAnime := maps.TmdbToAnilist[save.id]
+		if d := save.details; d != nil {
+			isAnime = isAnime || arr.LooksAnime(d.OriginalLanguage, d.GenreNames())
+		}
 		if _, err := h.db.Exec(
 			`UPDATE media_items SET tmdb_id = $1, is_anime = is_anime OR $2 WHERE id = $3 AND tmdb_id IS NULL
 			AND NOT EXISTS (SELECT 1 FROM media_items o WHERE o.type = 'movie' AND o.tmdb_id = $1 AND o.id <> $3)`,

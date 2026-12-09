@@ -63,3 +63,32 @@ func TestAddSeriesSendsSeriesType(t *testing.T) {
 		}
 	}
 }
+
+func TestRadarrMovieIsAnime(t *testing.T) {
+	maps := AnimeMaps{TmdbToAnilist: map[int]int{820067: 131520}}
+	film := func(tmdb int, language string, genres ...string) RadarrMovie {
+		m := RadarrMovie{TmdbID: tmdb, Genres: genres}
+		m.OriginalLanguage.Name = language
+		return m
+	}
+	cases := []struct {
+		name  string
+		movie RadarrMovie
+		want  bool
+	}{
+		{"in Fribb's list", film(820067, "English"), true},
+		// Kizumonogatari: Fribb has no TMDB id for it
+		{"Japanese animation", film(1, "Japanese", "Animation", "Action"), true},
+		{"Japanese live action", film(2, "Japanese", "Drama"), false},
+		{"western animation", film(3, "English", "Animation", "Family"), false},
+		{"neither", film(4, "English", "Crime"), false},
+	}
+	for _, c := range cases {
+		if got := c.movie.IsAnime(maps); got != c.want {
+			t.Errorf("%s: IsAnime = %v, want %v", c.name, got, c.want)
+		}
+	}
+	if !LooksAnime("ja", []string{"Animation"}) {
+		t.Error("TMDB's ISO code for Japanese should count too")
+	}
+}

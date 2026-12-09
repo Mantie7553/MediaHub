@@ -528,13 +528,12 @@ func (h *Handler) syncMovie(m arr.RadarrMovie, maps arr.AnimeMaps) error {
 		mediaItemID, syncedAt, err = h.titleOfMovie(m.TmdbID, maps)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		_, mapped := maps.TmdbToAnilist[m.TmdbID]
 		err = h.db.QueryRow(
 			`INSERT INTO media_items (type, title, cover_image_url, description, release_date, is_anime)
 			VALUES ('movie', $1, $2, $3, $4, $5)
 			RETURNING id`,
 			m.Title, utils.NullString(m.PosterURL()), utils.NullString(m.Overview), utils.NullString(m.ReleaseDate()),
-			m.TmdbID > 0 && mapped,
+			m.IsAnime(maps),
 		).Scan(&mediaItemID)
 		if err != nil {
 			return fmt.Errorf("creating media item: %w", err)
@@ -556,7 +555,7 @@ func (h *Handler) syncMovie(m arr.RadarrMovie, maps arr.AnimeMaps) error {
 	h.setTmdbID(mediaItemID, m.TmdbID)
 
 	anilistID, mapped := maps.TmdbToAnilist[m.TmdbID]
-	if m.TmdbID > 0 && mapped {
+	if m.IsAnime(maps) {
 		h.db.Exec(`UPDATE media_items SET is_anime = true WHERE id = $1 AND NOT is_anime`, mediaItemID)
 	}
 	enrich := m.TmdbID > 0 && mapped && needsEnrichment(syncedAt, time.Now())
