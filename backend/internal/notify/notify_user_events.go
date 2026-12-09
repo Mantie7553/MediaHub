@@ -284,7 +284,7 @@ func splitRecipients(ready, following []string) (readyOut, others []string) {
 // what a title's parts are called, "" for titles with none
 func partName(mediaType string) string {
 	switch mediaType {
-	case "anime":
+	case "anime", "tv":
 		return "episode"
 	case "manga":
 		return "chapter"

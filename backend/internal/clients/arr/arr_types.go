@@ -34,13 +34,15 @@ func (e SonarrEpisode) Listed(now time.Time) bool {
 }
 
 type SonarrSeries struct {
-	ID       int      `json:"id"`
-	Title    string   `json:"title"`
-	TvdbID   int      `json:"tvdbId"`
-	Overview string   `json:"overview"`
-	Genres   []string `json:"genres"`
-	Year     int      `json:"year"`
-	Images   []struct {
+	ID     int    `json:"id"`
+	Title  string `json:"title"`
+	TvdbID int    `json:"tvdbId"`
+	// "anime", "standard" or "daily"
+	SeriesType string   `json:"seriesType"`
+	Overview   string   `json:"overview"`
+	Genres     []string `json:"genres"`
+	Year       int      `json:"year"`
+	Images     []struct {
 		CoverType string `json:"coverType"`
 		RemoteURL string `json:"remoteUrl"`
 	} `json:"images"`

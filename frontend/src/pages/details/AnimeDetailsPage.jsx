@@ -206,7 +206,8 @@ export default function AnimeDetailsPage() {
     const seasonNumbers = Object.keys(seasons)
     const multiSeason = seasonNumbers.length > 1
 
-    const watch = (ep, position) => openViewer(navigate, `/watch/episode/${ep.id}`, { position, animeId: id, episodes: playable })
+    const seriesPath = `${anime.type === "tv" ? "/tv" : "/anime"}/${id}`
+    const watch = (ep, position) => openViewer(navigate, `/watch/episode/${ep.id}`, { position, animeId: id, seriesPath, episodes: playable })
 
     const episodeLabel = ep => multiSeason ? `S${ep.season_number} · E${ep.episode_number}` : `Episode ${ep.episode_number}`
     const primary = nextEpisode
@@ -228,7 +229,7 @@ export default function AnimeDetailsPage() {
         <div className="flex flex-col gap-8">
             <DetailsHero
                 cover={{ src: newCover ?? anime.cover_image_url }}
-                eyebrow="Anime"
+                eyebrow={anime.type === "tv" ? "TV Show" : "Anime"}
                 title={anime.title}
                 badges={anime.metadata.status && <StatusPill label={anime.metadata.status} tone={animeBadge(anime.metadata.status)?.replace("badge-", "")}/>}
                 meta={[

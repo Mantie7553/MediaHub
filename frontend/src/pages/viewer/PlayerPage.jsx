@@ -94,6 +94,8 @@ export default function PlayerPage() {
 
     const initialPosition = location.state?.position ?? 0;
     const animeId = location.state?.animeId ?? null;
+    // the series' page: /anime/ or /tv/
+    const seriesPath = location.state?.seriesPath ?? (animeId ? `/anime/${animeId}` : null);
     const episodeList = location.state?.episodes ?? [];
     const currentIndex = episodeList.findIndex(ep => ep.id === id);
     const nextEpisode = episodeList[currentIndex + 1] ?? null;
@@ -460,7 +462,7 @@ export default function PlayerPage() {
     }
 
     function exit() {
-        exitViewer(navigate, location, type === "movie" ? `/movies/${id}` : animeId ? `/anime/${animeId}` : null)
+        exitViewer(navigate, location, type === "movie" ? `/movies/${id}` : seriesPath)
     }
 
     // when an episode ends the next one starts after a countdown, unless it's cancelled or the

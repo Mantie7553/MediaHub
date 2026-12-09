@@ -15,9 +15,10 @@ import api from "../../services/api";
 import { toast } from "../../stores/useToastStore";
 import Format from "../../utils/format";
 
-const detailsPaths = { anime: "/anime/", movie: "/movies/", manga: "/manga/", light_novel: "/light-novels/" };
-const typeLabels = { anime: "Anime", movie: "Movie", manga: "Manga", light_novel: "Light novel" };
-const folderLabels = { anime: "Anime", movie: "Movies", manga: "Manga", light_novel: "Light novels", music: "Music" };
+const detailsPaths = { anime: "/anime/", tv: "/tv/", movie: "/movies/", manga: "/manga/", light_novel: "/light-novels/" };
+const typeLabels = { anime: "Anime", tv: "TV show", movie: "Movie", manga: "Manga", light_novel: "Light novel" };
+// "anime" is the whole TV Shows folder, which holds regular shows too
+const folderLabels = { anime: "TV Shows", movie: "Movies", manga: "Manga", light_novel: "Light novels", music: "Music" };
 const jobTones = { complete: "success", failed: "error", downloading: "info", queued: "warning" };
 
 /**

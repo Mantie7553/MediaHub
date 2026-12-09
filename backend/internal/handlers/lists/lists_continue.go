@@ -17,7 +17,7 @@ import (
 const continueLimit = 20
 
 // the kinds of title continueQuery finds
-var continueKinds = []string{"anime", "movie", "manga", "light_novel"}
+var continueKinds = []string{"anime", "tv", "movie", "manga", "light_novel"}
 
 /*
 continueQuery finds every title the user has started and not finished, newest activity first.
@@ -36,8 +36,8 @@ WITH finished_episodes AS (
 		OR (uep.duration_secs > 0 AND uep.position_secs >= uep.duration_secs - 120)
 ),
 progress AS (
-	-- anime: the first episode not finished yet
-	SELECT 'anime' AS kind, a.media_item_id, a.last_activity,
+	-- series (anime or tv, told apart below): the first episode not finished yet
+	SELECT 'series' AS kind, a.media_item_id, a.last_activity,
 		NULL::float8 AS position_secs, NULL::float8 AS duration_secs,
 		a.done, a.total, nxt.season_number AS season, a.seasons, nxt.episode_number::text AS number,
 		NULL::int AS page, NULL::float8 AS scroll, NULL::bool AS completed, NULL::text AS next_number,
@@ -140,7 +140,7 @@ progress AS (
 		WHERE lv.media_item_id = last.media_item_id AND lv.file_path IS NOT NULL
 	) counts ON counts.done < counts.total
 )
-SELECT p.kind, mi.id, mi.title, mi.cover_image_url, mi.release_date, mi.external_id, mi.external_source, p.last_activity,
+SELECT k.kind, mi.id, mi.title, mi.cover_image_url, mi.release_date, mi.external_id, mi.external_source, p.last_activity,
 	p.position_secs, p.duration_secs, p.done, p.total, p.season, p.seasons, p.number,
 	p.page, p.scroll, p.completed, p.next_number, p.source_total, p.season_total,
 	-- the count the user gave, for titles on their list
@@ -148,8 +148,9 @@ SELECT p.kind, mi.id, mi.title, mi.cover_image_url, mi.release_date, mi.external
 		WHERE ums.user_id = $1 AND ums.media_item_id = p.media_item_id)
 FROM progress p
 JOIN media_items mi ON mi.id = p.media_item_id
+CROSS JOIN LATERAL (SELECT CASE WHEN p.kind = 'series' THEN mi.type::text ELSE p.kind END AS kind) k
 WHERE p.last_activity IS NOT NULL
-	AND ($3::text IS NULL OR p.kind = $3)
+	AND ($3::text IS NULL OR k.kind = $3)
 	AND NOT EXISTS (
 		SELECT 1 FROM user_media_status ums
 		WHERE ums.user_id = $1 AND ums.media_item_id = p.media_item_id
@@ -160,7 +161,7 @@ LIMIT $2`
 /*
 continueProgress is how far into a title the user is, as the query found it. Which fields are set
 depends on the kind:
-  - anime: Done/Total episodes, and Season/Number of the next one (Seasons tells whether to name the
+  - anime and tv: Done/Total episodes, and Season/Number of the next one (Seasons tells whether to name the
     season, SeasonTotal is how many episodes that season has)
   - movie: PositionSecs/DurationSecs
   - manga: Done/Total chapters, Number and Page of the one read last, and NextNumber after it
@@ -217,7 +218,7 @@ Returns:	nil when the query didn't find enough to say
 func (p continueProgress) label() *string {
 	var s string
 	switch p.Kind {
-	case "anime":
+	case "anime", "tv":
 		if !p.Number.Valid {
 			return nil
 		}

@@ -20,7 +20,7 @@ export default function DeleteMediaModal({ dialogRef, item, onDeleted }) {
 
     const consequences = [
         "Deletes its files from the NAS",
-        ...(type === "anime" ? ["Removes the series from Sonarr"] : []),
+        ...(type === "anime" || type === "tv" ? ["Removes the series from Sonarr"] : []),
         ...(type === "movie" ? ["Removes the movie from Radarr"] : []),
         ...(type === "music_album" ? ["Deletes every track on the album"] : []),
         "Removes it from everyone's lists and progress",

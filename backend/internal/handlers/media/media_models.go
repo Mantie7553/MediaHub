@@ -52,6 +52,8 @@ type MediaItem struct {
 	ExternalSource *string    `json:"external_source"`
 	CreatedAt      time.Time  `json:"created_at"`
 	Artist         *string    `json:"artist"`
+	// an anime series or film, so the Movies page can leave anime out
+	IsAnime bool `json:"is_anime"`
 }
 
 type MediaItemDetail struct {

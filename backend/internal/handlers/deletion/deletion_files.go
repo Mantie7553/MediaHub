@@ -21,7 +21,7 @@ Params:
 */
 func libraryFolder(mediaType string) (string, int) {
 	switch mediaType {
-	case "anime":
+	case "anime", "tv":
 		return "TV Shows", 1
 	case "movie":
 		return "Movies", 1

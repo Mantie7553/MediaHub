@@ -129,8 +129,8 @@ export default class Format {
         if (!status) return "Add to list";
 
         const labels = {
-            current: { anime: "Watching", manga: "Reading", light_novel: "Reading", movie: "Watching" },
-            planned: { anime: "Plan to Watch", manga: "Plan to Read", light_novel: "Plan to Read", movie: "Plan to Watch", music_album: "Plan to Listen" },
+            current: { anime: "Watching", tv: "Watching", manga: "Reading", light_novel: "Reading", movie: "Watching" },
+            planned: { anime: "Plan to Watch", tv: "Plan to Watch", manga: "Plan to Read", light_novel: "Plan to Read", movie: "Plan to Watch", music_album: "Plan to Listen" },
             completed: { music_album: "Listened", default: "Completed" },
             dropped: "Dropped",
         }

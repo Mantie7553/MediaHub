@@ -37,7 +37,7 @@ func Dispatch(db *sql.DB, requestID string, mediaItemID string,
 
 	// set where to install media to and what will handle the downloading
 	switch mediaType {
-	case "anime":
+	case "anime", "tv":
 		dest = filepath.Join(mediaRoot, "TV Shows")
 		handler = "sonarr"
 	case "movie":
@@ -119,7 +119,8 @@ func Dispatch(db *sql.DB, requestID string, mediaItemID string,
 		if sonarrID > 0 {
 			seriesID = sonarrID
 		} else {
-			seriesID, err = sClient.AddSeries(tvdbID, qualityProfile(sClient, "SONARR_QUALITY_PROFILE"), dest, title)
+			profile, seriesType := seriesProfile(mediaType)
+			seriesID, err = sClient.AddSeries(tvdbID, qualityProfile(sClient, profile), dest, title, seriesType)
 			if err != nil {
 				return fail("Sonarr: "+err.Error(), fmt.Errorf("internal server error"))
 			}
@@ -137,7 +138,7 @@ func Dispatch(db *sql.DB, requestID string, mediaItemID string,
 		notify.JobDownloading(db, jobID)
 		if _, err := db.Exec(
 			`UPDATE media_items SET tvdb_id = $1 WHERE id = $2 AND tvdb_id IS NULL
-			AND NOT EXISTS (SELECT 1 FROM media_items o WHERE o.type = 'anime' AND o.tvdb_id = $1)`,
+			AND NOT EXISTS (SELECT 1 FROM media_items o WHERE o.type IN ('anime', 'tv') AND o.tvdb_id = $1)`,
 			tvdbID, mediaItemID,
 		); err != nil {
 			logger.Error("failed to save the TVDB id of %s: %s", title, err.Error())
@@ -146,11 +147,12 @@ func Dispatch(db *sql.DB, requestID string, mediaItemID string,
 	case "radarr":
 		var ref movieRef
 		var knownTmdb, year sql.NullInt64
+		var isAnime bool
 		err = db.QueryRow(
 			`SELECT title, tmdb_id, COALESCE(external_id, ''), COALESCE(external_source::text, ''),
-			EXTRACT(YEAR FROM release_date)::int
+			EXTRACT(YEAR FROM release_date)::int, is_anime
 			FROM media_items WHERE id = $1`, mediaItemID,
-		).Scan(&ref.Title, &knownTmdb, &ref.ExternalID, &ref.Source, &year)
+		).Scan(&ref.Title, &knownTmdb, &ref.ExternalID, &ref.Source, &year, &isAnime)
 		if err != nil {
 			return fail(err.Error(), fmt.Errorf("failed to get movie: %w", err))
 		}
@@ -170,7 +172,7 @@ func Dispatch(db *sql.DB, requestID string, mediaItemID string,
 
 		// Radarr may already have it; otherwise add it and start downloading
 		if movieID == 0 {
-			movieID, err = rClient.AddMovie(tmdbID, qualityProfile(rClient, "RADARR_QUALITY_PROFILE"), dest)
+			movieID, err = rClient.AddMovie(tmdbID, qualityProfile(rClient, movieProfile(isAnime)), dest)
 			if err != nil {
 				return fail("Radarr: "+err.Error(), fmt.Errorf("internal server error"))
 			}
@@ -206,18 +208,45 @@ func Dispatch(db *sql.DB, requestID string, mediaItemID string,
 	return jobID, nil
 }
 
+// a quality profile setting: the environment variable naming it and the name used when unset.
+// An empty fallback means Sonarr's or Radarr's first profile
+type profileSetting struct {
+	envKey   string
+	fallback string
+}
+
+// seriesProfile: the quality profile and Sonarr series type a series request is added with.
+// Anime keeps the "Anime" profile the Docker bootstrap creates; regular shows use their own
+func seriesProfile(mediaType string) (profileSetting, string) {
+	if mediaType == "tv" {
+		return profileSetting{"SONARR_TV_QUALITY_PROFILE", ""}, arr.SeriesTypeStandard
+	}
+	return profileSetting{"SONARR_QUALITY_PROFILE", "Anime"}, arr.SeriesTypeAnime
+}
+
+// movieProfile: the quality profile an anime or a regular movie is added with
+func movieProfile(isAnime bool) profileSetting {
+	if isAnime {
+		return profileSetting{"RADARR_QUALITY_PROFILE", "Anime"}
+	}
+	return profileSetting{"RADARR_MOVIE_QUALITY_PROFILE", ""}
+}
+
 /*
 Function:	qualityProfile
-Purpose:	Quality profile id for new series / movies: the profile named in envKey, "Anime" by
-default (created by the Docker bootstrap). Falls back to profile 1 if it doesn't exist
+Purpose:	Quality profile id for new series / movies: the profile named in the setting's
+environment variable, else its fallback name. Falls back to profile 1 if it doesn't exist
 Params:
   - client: the Sonarr or Radarr client
-  - envKey: environment variable holding the profile name
+  - setting: which profile to use
 */
-func qualityProfile(client *arr.ArrClient, envKey string) int {
-	name := os.Getenv(envKey)
+func qualityProfile(client *arr.ArrClient, setting profileSetting) int {
+	name := os.Getenv(setting.envKey)
 	if name == "" {
-		name = "Anime"
+		name = setting.fallback
+	}
+	if name == "" {
+		return 1
 	}
 	id, err := client.QualityProfileID(name)
 	if err != nil {

@@ -29,7 +29,7 @@ import { collectionEntrySorts, playlistSorts } from "../../utils/sortOptions"
 
 // what each kind of entry is called on its own line
 const typeLabels = {
-    anime: "Anime", movie: "Movie", manga: "Manga", light_novel: "Light novel",
+    anime: "Anime", tv: "TV show", movie: "Movie", manga: "Manga", light_novel: "Light novel",
     music_track: "Track", album: "Album", playlist: "Playlist",
 }
 

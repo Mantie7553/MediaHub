@@ -92,15 +92,17 @@ Params:
   - tvdbID: the id of the series to track
   - qualityProfileID: the id of the quality profile to use while searching
   - rootFolderPath: the location we will send content to once it has been downloaded
+  - title: the series' title
+  - seriesType: SeriesTypeAnime or SeriesTypeStandard
 */
-func (c *ArrClient) AddSeries(tvdbID int, qualityProfileID int, rootFolderPath string, title string) (int, error) {
+func (c *ArrClient) AddSeries(tvdbID int, qualityProfileID int, rootFolderPath string, title string, seriesType string) (int, error) {
 	// Initialize the request body we are going to send
 	body, err := json.Marshal(map[string]any{
 		"tvdbId":           tvdbID,
 		"title":            title,
 		"qualityProfileId": qualityProfileID,
 		// anime type searches by absolute episode number, which is how most anime releases are named
-		"seriesType":     "anime",
+		"seriesType":     seriesType,
 		"rootFolderPath": rootFolderPath,
 		"monitored":      true,
 		"seasonFolder":   true,

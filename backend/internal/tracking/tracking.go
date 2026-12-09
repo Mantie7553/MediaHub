@@ -48,7 +48,7 @@ func CompleteAll(q Querier, userID, mediaItemID string) error {
 
 	var query string
 	switch t {
-	case "anime":
+	case "anime", "tv":
 		// one already watched keeps when it was
 		query = `INSERT INTO user_anime_progress (user_id, episode_id, watched, watched_at)
 			SELECT $1, e.id, true, NOW() FROM episodes e WHERE e.media_item_id = $2
@@ -112,7 +112,7 @@ func (p Parts) CountHolds(count int) bool {
 // "" for types without parts
 func partsQuery(mediaType string) string {
 	switch mediaType {
-	case "anime":
+	case "anime", "tv":
 		// Sonarr lists every episode, downloaded or not, so its rows are the source's count
 		return `SELECT COUNT(*) FILTER (WHERE p.watched), COUNT(*), COUNT(*)
 			FROM episodes e
@@ -335,7 +335,7 @@ const (
 // types whose progress isn't a count of parts
 func progressCountQueries(mediaType string) []string {
 	switch mediaType {
-	case "anime":
+	case "anime", "tv":
 		return []string{setEpisodesWatched, setEpisodesUnwatched}
 	case "manga":
 		return []string{setChaptersRead, setChaptersUnread}
@@ -430,7 +430,7 @@ func ApplyCountedProgress(q Querier, mediaItemID string) error {
 	}
 	var query string
 	switch t {
-	case "anime":
+	case "anime", "tv":
 		query = applyCountedEpisodes
 	case "manga":
 		query = applyCountedChapters

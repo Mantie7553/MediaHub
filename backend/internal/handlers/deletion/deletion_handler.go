@@ -100,7 +100,7 @@ func (h *Handler) DeleteMedia(w http.ResponseWriter, r *http.Request) {
 
 	t := target{ids: []string{id}, title: title, kind: mediaType}
 	switch mediaType {
-	case "anime":
+	case "anime", "tv":
 		episodeIDs, err := h.strings(`SELECT id FROM episodes WHERE media_item_id = $1`, id)
 		if utils.InternalError(w, err) {
 			return
@@ -267,12 +267,12 @@ Purpose:	delete the Sonarr series or Radarr movie (and its files) behind an item
 downloaded again. Skipped when another item uses the same series or movie
 Params:
   - id: the media item
-  - mediaType: its type, only anime and movies are managed by Sonarr / Radarr
+  - mediaType: its type, only series and movies are managed by Sonarr / Radarr
 */
 func (h *Handler) removeFromArr(id, mediaType string) error {
 	var table, column, app string
 	switch mediaType {
-	case "anime":
+	case "anime", "tv":
 		table, column, app = "sonarr_items", "sonarr_series_id", "Sonarr"
 	case "movie":
 		table, column, app = "radarr_items", "radarr_movie_id", "Radarr"
@@ -298,7 +298,7 @@ func (h *Handler) removeFromArr(id, mediaType string) error {
 		return nil
 	}
 
-	if mediaType == "anime" {
+	if mediaType != "movie" {
 		err = h.sonarr.DeleteSeries(arrID)
 	} else {
 		err = h.radarr.DeleteMovie(arrID)

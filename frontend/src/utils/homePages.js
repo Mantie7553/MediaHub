@@ -1,4 +1,4 @@
-import { BookOpen, BookText, Film, LayoutGrid, Music, Tv } from "lucide-react"
+import { BookOpen, BookText, Film, LayoutGrid, MonitorPlay, Music, Tv } from "lucide-react"
 
 /**
  * The home pages: the overview of everything the user tracks, and one page per type with the
@@ -11,6 +11,8 @@ import { BookOpen, BookText, Film, LayoutGrid, Music, Tv } from "lucide-react"
 export const homePages = [
     { key: "overview", type: null, path: "/home", label: "Overview", noun: "everything", icon: LayoutGrid, discover: null },
     { key: "anime", type: "anime", path: "/anime", label: "Anime", noun: "anime", icon: Tv, discover: "anime" },
+    // regular shows; their Discover tab comes with TMDB
+    { key: "tv", type: "tv", path: "/tv", label: "TV Shows", noun: "TV shows", icon: MonitorPlay, discover: null },
     { key: "movie", type: "movie", path: "/movies", label: "Movies", noun: "movies", icon: Film, discover: "movie" },
     { key: "manga", type: "manga", path: "/manga", label: "Manga", noun: "manga", icon: BookOpen, discover: "manga" },
     { key: "music", type: "music_album", path: "/music", label: "Music", noun: "music", icon: Music, discover: "music" },

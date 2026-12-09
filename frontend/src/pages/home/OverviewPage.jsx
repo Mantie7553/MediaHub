@@ -44,6 +44,7 @@ export default function OverviewPage() {
     const matching = items => filterByQuery(items, searchText);
 
     const anime = matching(trackedOfType(userContent, "anime"));
+    const shows = matching(trackedOfType(userContent, "tv"));
     const movies = matching(trackedOfType(userContent, "movie"));
     const manga = matching(trackedOfType(userContent, "manga"));
     const music = matching(trackedOfType(userContent, "music_album"));
@@ -66,6 +67,7 @@ export default function OverviewPage() {
 
     const rows = [
         { key: "anime", label: "Anime", count: anime.length, render: () => <ContentList expandKey="home:overview:anime" items={anime} heading="Anime" sortOptions={trackedSorts("anime")} {...tracked}/> },
+        { key: "tv", label: "TV Shows", count: shows.length, render: () => <ContentList expandKey="home:overview:tv" items={shows} heading="TV Shows" sortOptions={trackedSorts("tv")} {...tracked}/> },
         { key: "movie", label: "Movies", count: movies.length, render: () => <ContentList expandKey="home:overview:movie" items={movies} heading="Movies" sortOptions={trackedSorts("movie")} {...tracked}/> },
         { key: "manga", label: "Manga", count: manga.length, render: () => <ContentList expandKey="home:overview:manga" items={manga} heading="Manga" sortOptions={trackedSorts("manga")} {...tracked}/> },
         { key: "music", label: "Music", count: music.length, render: () => <AlbumList expandKey="home:overview:music" albums={music} heading="Music" sortOptions={trackedAlbumSorts} loading={userLoading} emptyText={searching ? tracked.emptyText : "No albums saved yet"} emptyAction={tracked.emptyAction}/> },
