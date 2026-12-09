@@ -34,3 +34,33 @@ func IsAnimeSeries(s SonarrSeries, maps AnimeMaps) bool {
 func (m AnimeMaps) Loaded() bool {
 	return len(m.TvdbToAnilist) > 0
 }
+
+/*
+Function:	LooksAnime
+Purpose:	whether a film made in a language with this name and these genres is anime: Japanese
+animation. Fribb's list misses many films (no TMDB id, or the id of their TV series), so this
+catches those
+Params:
+  - language: the original language's name ("Japanese") or ISO code ("ja")
+  - genres: the film's genre names
+*/
+func LooksAnime(language string, genres []string) bool {
+	if language != "Japanese" && language != "ja" {
+		return false
+	}
+	for _, g := range genres {
+		if g == "Animation" {
+			return true
+		}
+	}
+	return false
+}
+
+// IsAnime says whether a Radarr movie is anime: Fribb's list maps it to AniList, or it is
+// Japanese animation
+func (m RadarrMovie) IsAnime(maps AnimeMaps) bool {
+	if id, ok := maps.TmdbToAnilist[m.TmdbID]; m.TmdbID > 0 && ok && id > 0 {
+		return true
+	}
+	return LooksAnime(m.OriginalLanguage.Name, m.Genres)
+}

@@ -68,7 +68,11 @@ type RadarrMovie struct {
 	Overview        string   `json:"overview"`
 	Genres          []string `json:"genres"`
 	Year            int      `json:"year"`
-	Images          []struct {
+	// the language the movie was made in, from TMDB
+	OriginalLanguage struct {
+		Name string `json:"name"`
+	} `json:"originalLanguage"`
+	Images []struct {
 		CoverType string `json:"coverType"`
 		RemoteURL string `json:"remoteUrl"`
 	} `json:"images"`
