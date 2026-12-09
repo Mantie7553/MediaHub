@@ -3,7 +3,7 @@ import { House } from "lucide-react";
 import { Panel } from "../../components/DataTable";
 import { SelectField } from "../../components/TextField";
 import useHomePage from "../../hooks/useHomePage";
-import { homePages } from "../../utils/homePages";
+import useTypeVisibility from "../../hooks/useTypeVisibility";
 import { toast } from "../../stores/useToastStore";
 
 /**
@@ -12,6 +12,8 @@ import { toast } from "../../stores/useToastStore";
  */
 export default function HomePageSection() {
     const { home, loading, setHomePage } = useHomePage();
+    // a hidden type can't be home
+    const { visiblePages } = useTypeVisibility();
     const [saving, setSaving] = useState(false);
 
     function change(key) {
@@ -28,7 +30,7 @@ export default function HomePageSection() {
         </p>
         {loading ? <span className="skeleton h-11 w-full block rounded-field"></span> : (
             <SelectField label="Open on" value={home.key} disabled={saving} onChange={e => change(e.target.value)}>
-                {homePages.map(page => <option key={page.key} value={page.key}>{page.label}</option>)}
+                {visiblePages.map(page => <option key={page.key} value={page.key}>{page.label}</option>)}
             </SelectField>
         )}
     </Panel>

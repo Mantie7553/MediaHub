@@ -3,6 +3,7 @@ import AccountSection from "./AccountSection";
 import PlaybackSection from "./PlaybackSection";
 import NotificationsSection from "./NotificationsSection";
 import HomePageSection from "./HomePageSection";
+import MediaTypesSection from "./MediaTypesSection";
 import LibrarySyncSection from "./LibrarySyncSection";
 import AnimeMergeSection from "./AnimeMergeSection";
 import SeriesLinksSection from "./SeriesLinksSection";
@@ -21,6 +22,7 @@ export default function SettingsPage() {
                 <div className="grid gap-6">
                     <AccountSection/>
                     <HomePageSection/>
+                    <MediaTypesSection/>
                     <PlaybackSection/>
                     <NotificationsSection/>
                 </div>

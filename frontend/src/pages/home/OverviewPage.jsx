@@ -14,7 +14,9 @@ import HidingSearchBar from "../../components/HidingSearchBar";
 import HomeTabs from "../../components/layout/HomeTabs";
 import MakeHomeButton from "../../components/layout/MakeHomeButton";
 import HomeSection from "./HomeSection";
-import { splitCollections, trackedOfType } from "./rows";
+import { onPage, splitCollections, trackedOfType } from "./rows";
+import useTypeVisibility from "../../hooks/useTypeVisibility";
+import { isShown } from "../../utils/homePages";
 import { filterByQuery } from "../../utils/search";
 import { collectionSorts, continueSorts, featuredSorts, trackedAlbumSorts, trackedSorts, wishlistSorts } from "../../utils/sortOptions";
 import { onCollectionsChanged } from "../../services/collectionsService";
@@ -39,22 +41,26 @@ export default function OverviewPage() {
     const reloadCollections = collections.reload;
     useEffect(() => onCollectionsChanged(() => reloadCollections(true)), [reloadCollections]);
 
+    // the types the user hides have no row, and their titles don't show in Continue or Wishlist
+    const visibility = useTypeVisibility();
+    const { isHidden, showAnimeMovies } = visibility;
+
     const { query, setQuery, searchText } = useSearchParamQuery();
     const searching = searchText !== "";
     const matching = items => filterByQuery(items, searchText);
 
-    const anime = matching(trackedOfType(userContent, "anime"));
+    const anime = matching(onPage(userContent, "anime", showAnimeMovies));
     const shows = matching(trackedOfType(userContent, "tv"));
-    const movies = matching(trackedOfType(userContent, "movie"));
+    const movies = matching(onPage(userContent, "movie", showAnimeMovies));
     const manga = matching(trackedOfType(userContent, "manga"));
     const music = matching(trackedOfType(userContent, "music_album"));
     const lightNovels = matching(trackedOfType(userContent, "light_novel"));
     const lists = splitCollections(collections.data);
     const playlists = matching(lists.playlists);
     const userCollections = matching(lists.collections);
-    const continueItems = matching(continuing.data);
+    const continueItems = matching(continuing.data.filter(item => isShown(item, visibility)));
     const featuredItems = matching(featured.data);
-    const wishlisted = matching(wishlist.entries);
+    const wishlisted = matching(wishlist.entries.filter(item => isShown(item, visibility)));
 
     // the same hint on every row, so an empty overview explains itself once per row
     const tracked = {
@@ -83,7 +89,8 @@ export default function OverviewPage() {
         { key: "collection", label: "Collections", count: userCollections.length, error: collections.error, reload: collections.reload,
             render: () => <CollectionList expandKey="home:overview:collection" collections={userCollections} kind="collection" heading="Collections" sortOptions={collectionSorts} loading={collections.loading}
                 emptyText={searching ? tracked.emptyText : undefined}/> },
-    ];
+    // a hidden type's row goes; Wishlist, Playlists and Collections share no type key
+    ].filter(row => !isHidden(row.key));
 
     return <div className="flex flex-col gap-10 sm:gap-14">
         <div>

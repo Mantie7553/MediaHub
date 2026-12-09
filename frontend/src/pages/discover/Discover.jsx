@@ -15,6 +15,7 @@ import SearchField from "../../components/SearchField";
 import SectionHeader from "../../components/layout/SectionHeader";
 import { readStored, writeStored } from "../../utils/storage";
 import { homePageForDiscover } from "../../utils/homePages";
+import useTypeVisibility from "../../hooks/useTypeVisibility";
 import { librarySorts, resultSorts } from "../../utils/sortOptions";
 
 const emptySections = { trending: [], popular: [], top_rated: [] };
@@ -37,11 +38,15 @@ export default function Discover() {
     // the tab lives in the URL so a reload or Back keeps it, and is remembered for the next
     // visit from the sidebar, which links to plain /discover
     const [searchParams, setSearchParams] = useSearchParams();
-    const tabKeys = tabs.map(t => t.key);
-    const tabKey = tabKeys.includes(searchParams.get("type"))
+    // the tabs of types the user hides are left out (each tab's key is its home page's)
+    const { isHidden } = useTypeVisibility();
+    const shownTabs = tabs.filter(t => !isHidden(t.key));
+    const tabKeys = shownTabs.map(t => t.key);
+    const pickedKey = tabKeys.includes(searchParams.get("type"))
         ? searchParams.get("type")
-        : readStored(TAB_STORAGE_KEY, "anime", tabKeys);
-    const tab = tabs.find(t => t.key === tabKey);
+        : readStored(TAB_STORAGE_KEY, tabKeys[0], tabKeys);
+    const tab = shownTabs.find(t => t.key === pickedKey) ?? shownTabs[0];
+    const tabKey = tab.key;
     const activeTab = tab.type;
     const [query, setQuery] = useState("");
     const isMusic = activeTab === "music_track";
@@ -93,7 +98,7 @@ export default function Discover() {
     return <div className="flex flex-col gap-10">
         <div>
             <PageHeader title="Discover" subtitle="Find something new to watch, read or listen to." actions={homeLink}/>
-            <SegmentedTabs options={tabs} value={tabKey} onChange={handleTabChange} label="Media type" size="lg"/>
+            <SegmentedTabs options={shownTabs} value={tabKey} onChange={handleTabChange} label="Media type" size="lg"/>
         </div>
 
         {activeTab === "music_track" ? (
