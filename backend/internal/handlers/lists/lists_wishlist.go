@@ -24,6 +24,7 @@ type WishlistEntry struct {
 	ExternalSource *string    `json:"external_source"`
 	// when it was wishlisted
 	CreatedAt time.Time `json:"created_at"`
+	IsAnime   bool      `json:"is_anime"`
 }
 
 /*
@@ -37,7 +38,7 @@ Params:
 func (h *Handler) GetWishlist(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r)
 	rows, err := h.db.Query(
-		`SELECT mi.id, mi.type, mi.title, mi.cover_image_url, mi.release_date, mi.external_id, mi.external_source, uw.created_at
+		`SELECT mi.id, mi.type, mi.title, mi.cover_image_url, mi.release_date, mi.external_id, mi.external_source, uw.created_at, mi.is_anime
 		FROM user_wishlist uw
 		JOIN media_items mi ON mi.id = uw.media_item_id
 		WHERE uw.user_id = $1
@@ -53,7 +54,7 @@ func (h *Handler) GetWishlist(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var item WishlistEntry
 		if utils.InternalError(w, rows.Scan(&item.MediaItemID, &item.MediaType, &item.Title, &item.CoverImageURL,
-			&item.ReleaseDate, &item.ExternalID, &item.ExternalSource, &item.CreatedAt)) {
+			&item.ReleaseDate, &item.ExternalID, &item.ExternalSource, &item.CreatedAt, &item.IsAnime)) {
 			return
 		}
 		item.ID = item.MediaItemID

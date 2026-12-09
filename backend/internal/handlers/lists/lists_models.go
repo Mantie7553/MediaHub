@@ -52,6 +52,8 @@ type UserMediaEntry struct {
 	ProgressCount      *int  `json:"progress_count"`
 	ProgressTotal      *int  `json:"progress_total"`
 	ProgressTotalKnown *bool `json:"progress_total_known"`
+	// an anime film, which users can keep off the Movies page
+	IsAnime bool `json:"is_anime"`
 }
 
 type progressRequest struct {
@@ -72,4 +74,5 @@ type ContinueEntry struct {
 	LastActivityAt time.Time  `json:"last_activity_at"`
 	ProgressPct    *int       `json:"progress_pct"`
 	ProgressLabel  *string    `json:"progress_label"`
+	IsAnime        bool       `json:"is_anime"`
 }

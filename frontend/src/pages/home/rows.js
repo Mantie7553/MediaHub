@@ -1,3 +1,5 @@
+import { pageKeyOf } from "../../utils/homePages";
+
 /**
  * The user's tracked titles of one type, in no set order (each row sorts itself). Albums come
  * back shaped like /albums so AlbumList can show them, keeping what they sort by
@@ -20,6 +22,17 @@ export function trackedOfType(userContent, type) {
         }))
         : entries;
     return shaped;
+}
+
+/**
+ * The titles that show on one home page: its type's, with anime films on Anime rather than Movies
+ * for a user who keeps them off the Movies page
+ * @param {object[]} items titles (media_type or type, is_anime)
+ * @param {string} pageKey a homePages key other than music
+ * @param {boolean} showAnimeMovies the user's preference
+ */
+export function onPage(items, pageKey, showAnimeMovies) {
+    return items.filter(item => pageKeyOf(item, showAnimeMovies) === pageKey);
 }
 
 /**

@@ -15,7 +15,8 @@ import HidingSearchBar from "../../components/HidingSearchBar";
 import HomeTabs from "../../components/layout/HomeTabs";
 import MakeHomeButton from "../../components/layout/MakeHomeButton";
 import HomeSection from "./HomeSection";
-import { splitCollections, trackedOfType } from "./rows";
+import { onPage, splitCollections, trackedOfType } from "./rows";
+import useTypeVisibility from "../../hooks/useTypeVisibility";
 import { filterByQuery } from "../../utils/search";
 import { albumSorts, artistSorts, collectionSorts, continueSorts, featuredSorts, librarySorts, trackedAlbumSorts, trackedSorts, wishlistSorts } from "../../utils/sortOptions";
 import { homePage } from "../../utils/homePages";
@@ -30,13 +31,19 @@ export default function TypeHomePage({ pageKey }) {
     const page = homePage(pageKey);
     const isMusic = page.key === "music";
     const { userContent, userContentMap, loading: userLoading, error: userError, refresh, retry } = useUserContent();
+    // a user who keeps anime films off the Movies page sees them on the Anime page instead
+    const { showAnimeMovies } = useTypeVisibility();
+    const filmsHere = page.key === "anime" && !showAnimeMovies;
 
     // music has no Continue: albums are played, not worked through
     const continuing = useApi(isMusic ? null : `/me/continue?type=${page.type}`, { initial: [] });
+    const continuingFilms = useApi(filmsHere ? "/me/continue?type=movie" : null, { initial: [] });
     // the titles of this type the user asked to have downloaded, loaded by useUserContent
     const wishlist = useWishlistStore();
     const hasWishlist = WISHLIST_TYPES.includes(page.type);
-    const library = useApi(isMusic ? "/albums" : `/media?available=true&type=${page.type}`, { initial: [] });
+    const library = useApi(isMusic ? "/albums"
+        : `/media?available=true&type=${page.type}${page.key === "movie" && !showAnimeMovies ? "&anime=false" : ""}`, { initial: [] });
+    const libraryFilms = useApi(filmsHere ? "/media?available=true&type=movie&anime=true" : null, { initial: [] });
     // music only: the user's playlists and collections, featured playlists and one playlist per artist
     const collections = useApi(isMusic ? "/me/collections" : null, { initial: [] });
     const featured = useApi(isMusic ? "/featured" : null, { initial: [] });
@@ -49,10 +56,11 @@ export default function TypeHomePage({ pageKey }) {
     const searching = searchText !== "";
     const matching = items => filterByQuery(items, searchText);
 
-    const mine = matching(trackedOfType(userContent, page.type));
-    const available = matching(library.data);
-    const wishlisted = hasWishlist ? matching(wishlist.entries.filter(item => item.media_type === page.type)) : [];
-    const continueItems = matching(continuing.data);
+    const mine = matching(isMusic ? trackedOfType(userContent, page.type) : onPage(userContent, page.key, showAnimeMovies));
+    const available = matching(filmsHere ? [...library.data, ...libraryFilms.data] : library.data);
+    const wishlisted = hasWishlist ? matching(onPage(wishlist.entries, page.key, showAnimeMovies)) : [];
+    const continueItems = matching(isMusic ? continuing.data
+        : onPage([...continuing.data, ...(filmsHere ? continuingFilms.data : [])], page.key, showAnimeMovies));
     const lists = splitCollections(collections.data);
     const playlists = matching(lists.playlists);
     const userCollections = matching(lists.collections);

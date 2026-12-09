@@ -145,7 +145,8 @@ SELECT k.kind, mi.id, mi.title, mi.cover_image_url, mi.release_date, mi.external
 	p.page, p.scroll, p.completed, p.next_number, p.source_total, p.season_total,
 	-- the count the user gave, for titles on their list
 	(SELECT ums.progress_count FROM user_media_status ums
-		WHERE ums.user_id = $1 AND ums.media_item_id = p.media_item_id)
+		WHERE ums.user_id = $1 AND ums.media_item_id = p.media_item_id),
+	mi.is_anime
 FROM progress p
 JOIN media_items mi ON mi.id = p.media_item_id
 CROSS JOIN LATERAL (SELECT CASE WHEN p.kind = 'series' THEN mi.type::text ELSE p.kind END AS kind) k
@@ -336,6 +337,7 @@ func loadContinue(db querier, userID string, kind *string) ([]ContinueEntry, err
 			&item.ExternalID, &item.ExternalSource, &item.LastActivityAt,
 			&p.PositionSecs, &p.DurationSecs, &p.Done, &p.Total, &p.Season, &p.Seasons, &p.Number,
 			&p.Page, &p.Scroll, &p.Completed, &p.NextNumber, &p.SourceTotal, &p.SeasonTotal, &p.Counted,
+			&item.IsAnime,
 		)
 		if err != nil {
 			return nil, err

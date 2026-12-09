@@ -116,7 +116,8 @@ func (h *Handler) GetAll(w http.ResponseWriter, r *http.Request) {
 		anime_progress.active_season, anime_progress.season_watched, anime_progress.season_total,
 		-- how far through its parts: the files done, or the count given when that's further
 		GREATEST(parts.done, COALESCE(ums.progress_count, 0)),
-		GREATEST(parts.files, parts.source), parts.source > 0
+		GREATEST(parts.files, parts.source), parts.source > 0,
+		mi.is_anime
 	FROM user_media_status ums
 	JOIN media_items mi ON mi.id = ums.media_item_id
 	LEFT JOIN music_metadata mm ON mm.media_item_id = mi.id
@@ -174,7 +175,8 @@ func (h *Handler) GetAll(w http.ResponseWriter, r *http.Request) {
 		NULL, 'music_album', a.title, a.cover_image_url, NULL, NULL, NULL,
 		a.artist,
 		NULL, NULL, NULL,
-		NULL, NULL, NULL
+		NULL, NULL, NULL,
+		false
 	FROM user_media_status ums
 	JOIN albums a ON a.id = ums.album_id
 	WHERE ums.user_id = $1 AND ums.album_id IS NOT NULL`
@@ -192,7 +194,7 @@ func (h *Handler) GetAll(w http.ResponseWriter, r *http.Request) {
 			&item.MediaItemID, &item.MediaType, &item.MediaTitle, &item.CoverImageURL,
 			&item.ReleaseDate, &item.ExternalID, &item.ExternalSource, &item.Artist,
 			&item.ActiveSeason, &item.SeasonWatched, &item.SeasonTotal,
-			&item.ProgressCount, &item.ProgressTotal, &item.ProgressTotalKnown,
+			&item.ProgressCount, &item.ProgressTotal, &item.ProgressTotalKnown, &item.IsAnime,
 		)
 		if utils.InternalError(w, err) {
 			return
