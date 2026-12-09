@@ -60,6 +60,8 @@ services:
       # regular shows and movies, the Standard profile bootstrap creates
       SONARR_TV_QUALITY_PROFILE: ${SONARR_TV_QUALITY_PROFILE:-Standard}
       RADARR_MOVIE_QUALITY_PROFILE: ${RADARR_MOVIE_QUALITY_PROFILE:-Standard}
+      # The Movie Database, for Discover's TV Shows and Movies tabs (see .env.example)
+      TMDB_API_KEY: ${TMDB_API_KEY:-}
       # hour (0-23, TZ) of the nightly library sync, "off" to disable
       LIBRARY_SYNC_HOUR: ${LIBRARY_SYNC_HOUR:-4}
       # minutes between checks of the Sonarr/Radarr queues for stuck downloads, "off" to disable

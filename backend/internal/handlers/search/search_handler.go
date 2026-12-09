@@ -9,6 +9,7 @@ import (
 	"github.com/Mantie7553/MediaHub/backend/internal/clients/anilist"
 	"github.com/Mantie7553/MediaHub/backend/internal/clients/arr"
 	"github.com/Mantie7553/MediaHub/backend/internal/clients/mangadex"
+	"github.com/Mantie7553/MediaHub/backend/internal/clients/tmdb"
 	"github.com/Mantie7553/MediaHub/backend/internal/clients/ytdlp"
 	"github.com/Mantie7553/MediaHub/backend/internal/clients/ytmusic"
 	"github.com/Mantie7553/MediaHub/backend/internal/covers"
@@ -31,6 +32,7 @@ type Handler struct {
 	ytm           *ytmusic.YTMusicClient
 	musicSearches *cache.Memo[musicSearchResponse]
 	series        seriesLookup
+	tmdb          tmdbSource
 }
 
 // what Save needs to know of anime series: arr.Shows, or a stand-in in tests
@@ -47,6 +49,7 @@ func NewHandler(db *sql.DB) *Handler {
 		searches:      newSearchCache(),
 		musicSearches: newMusicSearchCache(),
 		series:        arr.AnimeShows(),
+		tmdb:          tmdb.NewClient(),
 	}
 }
 
@@ -123,7 +126,7 @@ func (h *Handler) Save(w http.ResponseWriter, r *http.Request) {
 	// anything downloaded by yt-dlp (music, and types without a handler of their own) needs a
 	// YouTube video link; any link sent is checked, and kept only in its canonical form
 	download := req.Action == "download"
-	usesYtdlp := req.Type != "anime" && req.Type != "movie" && req.Type != "manga"
+	usesYtdlp := req.Type != "anime" && req.Type != "tv" && req.Type != "movie" && req.Type != "manga"
 	if req.SourceURL != "" || (download && usesYtdlp) {
 		canonical, err := ytdlp.CanonicalURL(req.SourceURL)
 		if err != nil {
@@ -150,11 +153,27 @@ func (h *Handler) Save(w http.ResponseWriter, r *http.Request) {
 	// as its whole series, the one title Sonarr keeps
 	series := h.seriesOf(&req)
 
+	// a show or movie from TMDB: its details, and the title Sonarr's or Radarr's sync may
+	// already have saved for it
+	tmdbTitle, err := h.tmdbOf(req)
+	var bad badRequest
+	if errors.As(err, &bad) {
+		utils.Error(w, http.StatusBadRequest, string(bad))
+		return
+	}
+
 	// insert the media item if it doesn't exist, otherwise use the existing one. Any user can
 	// save, and a title in the library is shared by everyone, so saving never changes one that
 	// is already there (only an admin can fill in what it is missing)
-	mediaItemID, created, err := h.findOrCreate(req, series)
-	var bad badRequest
+	var mediaItemID string
+	var created bool
+	err = sql.ErrNoRows
+	if tmdbTitle != nil {
+		mediaItemID, err = h.titleOfTmdb(req.Type, tmdbTitle)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		mediaItemID, created, err = h.findOrCreate(req, series)
+	}
 	if errors.As(err, &bad) {
 		utils.Error(w, http.StatusBadRequest, string(bad))
 		return
@@ -164,6 +183,11 @@ func (h *Handler) Save(w http.ResponseWriter, r *http.Request) {
 	}
 	if created {
 		covers.LocalizeLater(h.db, mediaItemID, req.CoverImageURL)
+		if tmdbTitle != nil {
+			if utils.InternalError(w, h.fillTmdb(mediaItemID, req.Type, tmdbTitle)) {
+				return
+			}
+		}
 	}
 	if !created {
 		if user.Role == "admin" {

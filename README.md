@@ -3,7 +3,7 @@
 This is my attempt at a self hosted media platform. It curates a library of Anime, Movies, Manga, Light Novels and Music, downloads what users request to a NAS, and plays or reads it right in the browser. The whole stack installs with one script and updates itself whenever `main` changes.
 
 ## Included Features
-* Catalogs for Anime, Movies, Manga, Light Novels and Music
+* Catalogs for Anime, TV Shows, Movies, Manga, Light Novels and Music
 * Request / approval workflow for downloads, with per-user download permissions
 * In-browser playback: video streaming with per-user audio and subtitle languages and resume, plus a manga reader, a light novel reader and a music player
 * Progress and status tracking per user
@@ -85,6 +85,8 @@ The script asks for:
 
 At the end it prints the logins. The MediaHub admin is `admin@example.com`. The qBittorrent/Sonarr/Radarr/Prowlarr user is `admin`. Both passwords are saved in `.env`. The one manual step left is adding indexers in Prowlarr (`http://<server>:9696`); they sync to Sonarr and Radarr.
 
+**Discover for TV shows and movies** needs a free key from [The Movie Database](https://www.themoviedb.org/settings/api). Put it in `.env` as `TMDB_API_KEY` (the API key or the read access token) and run `docker compose up -d`. Without it the TV Shows tab can't search, and Movies only finds anime films.
+
 What the first-run `bootstrap` container sets up (re-running it changes nothing):
 - In qBittorrent: **no seeding**. Torrents stop at ratio 0, and Sonarr/Radarr import them and then remove them. This is re-applied on every run.
 - In Sonarr and Radarr:
@@ -92,10 +94,10 @@ What the first-run `bootstrap` container sets up (re-running it changes nothing)
   - qBittorrent as the download client, with completed and failed downloads removed
   - the MediaHub webhook with `X-MediaHub-Secret`, sent on import, upgrade, rename and file/title deletes. These events are re-applied on every run, so an older install picks them up
   - login
-  - the custom formats and the **Anime** quality profile from `deploy/bootstrap/arr-settings.json`
+  - the custom formats and the **Anime** and **Standard** quality profiles from `deploy/bootstrap/arr-settings.json`
 - In Prowlarr: Sonarr and Radarr as apps.
 
-**The Anime profile.** MediaHub adds anime series and movies with this profile; set `SONARR_QUALITY_PROFILE`/`RADARR_QUALITY_PROFILE` to use a different one. Anime series are added as the *anime* type, so Sonarr searches by absolute episode number. Regular shows (type *standard*) and movies use the **Standard** profile the bootstrap also creates (up to 1080p, no anime scoring); set `SONARR_TV_QUALITY_PROFILE`/`RADARR_MOVIE_QUALITY_PROFILE` to use another. A native install with neither set uses the app's first profile. A Sonarr series counts as anime when Fribb's list maps it to AniList, an admin attached it, or it's the *anime* type in Sonarr; every other series shows on the TV Shows page. The profile aims for one file with Japanese audio, English subtitles *and* an English dub, so each user can pick in the player:
+**The Anime profile.** MediaHub adds anime series and movies with this profile; set `SONARR_QUALITY_PROFILE`/`RADARR_QUALITY_PROFILE` to use a different one. Anime series are added as the *anime* type, so Sonarr searches by absolute episode number. Regular shows (type *standard*) and movies use the **Standard** profile the bootstrap also creates (up to 1080p, no anime scoring); set `SONARR_TV_QUALITY_PROFILE`/`RADARR_MOVIE_QUALITY_PROFILE` to use another. A native install with neither set uses the app's first profile. A Sonarr series counts as anime when Fribb's list maps it to AniList, an admin attached it, or it's the *anime* type in Sonarr; every other series shows on the TV Shows page. The Anime profile aims for one file with Japanese audio, English subtitles *and* an English dub, so each user can pick in the player:
 
 | Release | Format score |
 |---|---|
