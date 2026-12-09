@@ -26,3 +26,15 @@ export function filterRecords(items, status, query, titleOf) {
         (status === "all" || item.status === status) &&
         (!q || (titleOf(item) ?? "").toLowerCase().includes(q)))
 }
+
+/**
+ * Whether a record a link picks out is missing from a list that has just been loaded. A list
+ * still showing cached data doesn't count: it may be from before the record was archived
+ * @param {object[]} items the records in the view
+ * @param {string|null} highlightId the record's key, or null when nothing is linked
+ * @param {boolean} fresh whether the list is the server's latest answer
+ * @param {function} rowKey picks a record's key, its id by default
+ */
+export function linkedRecordMissing(items, highlightId, fresh, rowKey = item => item.id) {
+    return !!highlightId && fresh && !items.some(item => rowKey(item) === highlightId)
+}

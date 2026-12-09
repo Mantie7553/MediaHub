@@ -13,7 +13,8 @@ import { isNotFound } from '../utils/errors'
  *  - poll: milliseconds between background refreshes, 0 for none
  * @returns data, loading (until this path has answered, unless it has data from before), error
  *  (the axios error), notFound, pollError (a background refresh failed while the older data is
- *  still shown), and reload(background = false)
+ *  still shown), fresh (the data is this path's answer, not the cached copy shown before it),
+ *  and reload(background = false)
  */
 export default function useApi(path, { initial = null, poll = 0 } = {}) {
     // bumped by reload(): a new attempt shows the loading state again
@@ -79,6 +80,8 @@ export default function useApi(path, { initial = null, poll = 0 } = {}) {
         error,
         notFound: isNotFound(error),
         pollError: pending ? null : result.pollError,
+        // this path has answered since it was opened here: the data isn't just from the cache
+        fresh: !pending && !error,
         reload,
     }
 }
