@@ -33,3 +33,25 @@ func TestSaveRefusesUnsafeMusicRequests(t *testing.T) {
 		})
 	}
 }
+
+// Exercises validation only; TMDB and the database are never reached.
+func TestSaveRefusesWrongTmdbIDs(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{"show from AniList", `{"title":"t","type":"tv","action":"wishlist","external_id":"1","external_source":"anilist"}`},
+		{"show with a movie id", `{"title":"t","type":"tv","action":"wishlist","external_id":"1396","external_source":"tmdb"}`},
+		{"movie with a show id", `{"title":"t","type":"movie","action":"wishlist","external_id":"tv:949","external_source":"tmdb"}`},
+		{"manga from TMDB", `{"title":"t","type":"manga","action":"wishlist","external_id":"1","external_source":"tmdb"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			NewHandler(nil).Save(rec, httptest.NewRequest(http.MethodPost, "/api/search/save", strings.NewReader(tt.body)))
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("status = %d, want 400 (%s)", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}

@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Link, useSearchParams } from "react-router-dom";
-import { ArrowRight, BookOpen, BookText, Film, Music, Tv } from "lucide-react";
+import { ArrowRight, BookOpen, BookText, Film, MonitorPlay, Music, Tv } from "lucide-react";
 import ErrorState from "../../components/states/ErrorState";
 import { CardGridSkeleton } from "../../components/states/Skeletons";
 import api from "../../services/api";
@@ -22,6 +22,8 @@ const emptySections = { trending: [], popular: [], top_rated: [] };
 // key is what the URL shows (?type=music), type is what the API calls it
 const tabs = [
     { key: "anime", type: "anime", label: "Anime", icon: Tv, noun: "anime" },
+    // shows and movies come from TMDB
+    { key: "tv", type: "tv", label: "TV Shows", icon: MonitorPlay, noun: "TV shows" },
     { key: "manga", type: "manga", label: "Manga", icon: BookOpen, noun: "manga" },
     { key: "movie", type: "movie", label: "Movies", icon: Film, noun: "movies" },
     { key: "music", type: "music_track", label: "Music", icon: Music, noun: "music" },

@@ -255,6 +255,7 @@ A Docker install is configured through `.env` in the repo root, which the instal
 | `ADMIN_PASSWORD` | Optional. Replaces the seeded `admin@example.com` password on startup, only while it is still the default |
 | `TRANSCODE_HWACCEL` | Optional. ffmpeg `-hwaccel` used to decode AV1 sources. Defaults to `d3d11va` on Windows and none elsewhere (e.g. set `vaapi` on Linux with an AMD GPU). `none` disables it |
 | `SONARR_URL`, `SONARR_API_KEY` | Sonarr API access |
+| `TMDB_API_KEY` | Optional. The Movie Database API key or read access token, for Discover's TV Shows and Movies tabs. Without it TV Shows can't be searched and Movies falls back to AniList's anime films |
 | `LIBRARY_SYNC_HOUR` | Optional. Hour (0-23, local time) of the nightly full library sync. Defaults to 4, `off` disables it |
 | `SONARR_QUALITY_PROFILE`, `RADARR_QUALITY_PROFILE` | Optional. Name of the quality profile new anime series/movies get. Defaults to `Anime`, falls back to profile id 1 if it doesn't exist |
 | `SONARR_TV_QUALITY_PROFILE`, `RADARR_MOVIE_QUALITY_PROFILE` | Optional. Name of the quality profile new regular (non-anime) shows/movies get. Unset uses profile id 1 |

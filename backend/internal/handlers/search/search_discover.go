@@ -16,7 +16,7 @@ import (
 )
 
 // the media types Discover lists, as the API names them
-var discoverTypes = []string{"anime", "movie", "manga", "light_novel"}
+var discoverTypes = []string{"anime", "tv", "movie", "manga", "light_novel"}
 
 // Discover's Trending, Popular and Top Rated (Latest Updates for manga) lists
 type discoveryResponse struct {
@@ -51,7 +51,7 @@ func searchKey(scope, query string) string {
 
 /*
 Function:	Search
-Purpose:	Search Anilist or MangaDex for media of a given type, or with no query, the lists
+Purpose:	Search AniList, TMDB or MangaDex for media of a given type, or with no query, the lists
 Discover shows for that type
 Params:
   - w: http response writer to respond to the front end
@@ -66,14 +66,18 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 		known = known || t == mediaType
 	}
 	if !known {
-		utils.Error(w, http.StatusBadRequest, "type must be anime, movie, manga or light_novel")
+		utils.Error(w, http.StatusBadRequest, "type must be anime, tv, movie, manga or light_novel")
 		return
 	}
 
 	if q == "" {
 		discovery, err := h.discovery.Get(mediaType, func() (discoveryResponse, error) {
-			return loadDiscovery(mediaType)
+			return loadDiscovery(mediaType, h.tmdb)
 		})
+		if isTmdbOff(err) {
+			utils.Error(w, http.StatusNotImplemented, err.Error())
+			return
+		}
 		if err != nil {
 			logger.Error("discovery for %s: %s", mediaType, err.Error())
 			utils.Error(w, http.StatusInternalServerError, "search failed")
@@ -84,8 +88,12 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 	}
 
 	results, err := h.searches.Get(searchKey(mediaType, q), func() ([]SearchResult, error) {
-		return loadSearch(mediaType, q)
+		return loadSearch(mediaType, q, h.tmdb)
 	})
+	if isTmdbOff(err) {
+		utils.Error(w, http.StatusNotImplemented, err.Error())
+		return
+	}
 	if err != nil {
 		logger.Error("search for %s %q: %s", mediaType, q, err.Error())
 		utils.Error(w, http.StatusInternalServerError, "search failed")
@@ -100,8 +108,11 @@ Purpose:	fetch Discover's lists in the background at startup, so the first visit
 */
 func (h *Handler) WarmDiscovery() {
 	for _, t := range discoverTypes {
+		if t == "tv" && !h.tmdb.Configured() {
+			continue
+		}
 		h.discovery.Warm(t, func() (discoveryResponse, error) {
-			d, err := loadDiscovery(t)
+			d, err := loadDiscovery(t, h.tmdb)
 			if err != nil {
 				// the first visit tries again
 				logger.Warn("loading Discover's %s lists ahead: %s", t, err.Error())
@@ -111,8 +122,11 @@ func (h *Handler) WarmDiscovery() {
 	}
 }
 
-// Discover's lists for a media type from AniList or MangaDex
-func loadDiscovery(mediaType string) (discoveryResponse, error) {
+// Discover's lists for a media type from AniList, TMDB or MangaDex
+func loadDiscovery(mediaType string, shows tmdbSource) (discoveryResponse, error) {
+	if usesTmdb(mediaType, shows) {
+		return loadTmdbDiscovery(shows, mediaType)
+	}
 	if mediaType == "manga" {
 		d, err := mangadex.NewMangaDexClient("").Discovery(100)
 		if err != nil {
@@ -188,8 +202,11 @@ func loadAnimeDiscovery(page discoveryPager, shows seriesSource) (discoveryRespo
 	return out, nil
 }
 
-// search results for a query from AniList (anime, movies, light novels) or MangaDex
-func loadSearch(mediaType, q string) ([]SearchResult, error) {
+// search results for a query from AniList (anime, light novels), TMDB (shows, movies) or MangaDex
+func loadSearch(mediaType, q string, shows tmdbSource) ([]SearchResult, error) {
+	if usesTmdb(mediaType, shows) {
+		return loadTmdbSearch(shows, mediaType, q)
+	}
 	if mediaType == "manga" {
 		results, err := mangadex.NewMangaDexClient("").Search(q)
 		if err != nil {
