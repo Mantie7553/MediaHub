@@ -7,7 +7,7 @@ import { toast } from "../../stores/useToastStore"
 import { exitViewer, switchViewer } from "../../utils/navigation"
 import { keyForFocused } from "../../utils/keys"
 import useDocumentTitle from "../../hooks/useDocumentTitle"
-import useApi from "../../hooks/useApi"
+import usePreferences, { savePreferences } from "../../hooks/usePreferences"
 import { prepareStream } from "../../services/mediaService"
 import { watchedBetween } from "../../utils/watchTime"
 import { prefersNativeHls } from "../../utils/player"
@@ -24,7 +24,7 @@ const SKIP_SECS = 10
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
 // a skipped part ending this close to the end of the video skips to the end, so up next starts
 const SKIP_TO_END_SECS = 2
-// what the skip button and the auto skip message call each part
+// what the skip button calls each part
 const SKIP_NAMES = { op: "opening", ed: "ending", recap: "recap", preview: "preview" }
 const NO_SEGMENTS = []
 // how close to the end the next episode starts transcoding, so it starts straight away
@@ -89,8 +89,16 @@ export default function PlayerPage() {
     const [activeSkip, setActiveSkip] = useState({ segments: null, index: -1 });
     const skippable = activeSkip.segments === skipSegments ? skipSegments[activeSkip.index] ?? null : null;
     // the user's preference to skip them without asking
-    const { data: prefs } = useApi("/me/preferences");
+    const { data: prefs } = usePreferences();
     const autoSkip = !!prefs?.auto_skip;
+    const [savingSkip, setSavingSkip] = useState(false);
+
+    function toggleAutoSkip(on) {
+        setSavingSkip(true)
+        savePreferences({ auto_skip: on })
+            .catch(err => toast.error(err, "Couldn't save auto skip"))
+            .finally(() => setSavingSkip(false))
+    }
 
     const initialPosition = location.state?.position ?? 0;
     const animeId = location.state?.animeId ?? null;
@@ -371,7 +379,7 @@ export default function PlayerPage() {
             return
         }
 
-        api.put("/me/preferences", {
+        savePreferences({
             audio_language: isCode(audioLanguage) ? audioLanguage : "default",
             subtitle_language: subtitle ? subtitle.language : "off",
         })
@@ -533,7 +541,6 @@ export default function PlayerPage() {
             if (i >= 0 && autoSkip && !skipped.has(i) && !video.paused) {
                 skipped.add(i)
                 skipPast(skipSegments[i])
-                toast.success(`Skipped the ${SKIP_NAMES[skipSegments[i].type]}`)
                 return
             }
             if (i !== current) {
@@ -870,6 +877,12 @@ export default function PlayerPage() {
                                     {!SPEEDS.includes(videoState.rate) && <option value={videoState.rate}>{videoState.rate}×</option>}
                                     {SPEEDS.map(s => <option key={s} value={s}>{s === 1 ? "Normal" : `${s}×`}</option>)}
                                 </select>
+                            </label>
+                            <label className="flex items-center justify-between gap-3 border-t border-white/5 pt-4 cursor-pointer">
+                                <span className="text-sm">Skip openings and endings</span>
+                                <input type="checkbox" className="toggle toggle-primary toggle-sm shrink-0"
+                                    checked={autoSkip} disabled={!prefs || savingSkip}
+                                    onChange={e => toggleAutoSkip(e.target.checked)}/>
                             </label>
                         </div>}
                     </div>

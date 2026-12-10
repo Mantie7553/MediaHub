@@ -1,33 +1,25 @@
 import { useEffect, useState } from "react";
 import { MonitorPlay } from "lucide-react";
-import api from "../../services/api";
 import { toast } from "../../stores/useToastStore";
 import { Panel } from "../../components/DataTable";
+import usePreferences, { savePreferences } from "../../hooks/usePreferences";
 
 /**
  * How videos play for the user: whether openings, endings and recaps are skipped without asking.
- * The languages are chosen in the player, so they're sent back as they are
+ * The player has the same switch; both save through savePreferences, so they stay in step
  */
 export default function PlaybackSection() {
-    // { audio_language, subtitle_language, auto_skip } once loaded
-    const [prefs, setPrefs] = useState(null);
+    // { audio_language, subtitle_language, auto_skip, ... } once loaded
+    const { data: prefs, error } = usePreferences();
     const [saving, setSaving] = useState(false);
 
     useEffect(() => {
-        api.get("/me/preferences")
-            .then(res => setPrefs(res.data))
-            .catch(err => toast.error(err, "Couldn't load your playback settings"));
-    }, []);
+        if (error) toast.error(error, "Couldn't load your playback settings");
+    }, [error]);
 
     function toggleAutoSkip(on) {
         setSaving(true);
-        // only what this panel changes, so it can't put back an old home page
-        api.put("/me/preferences", {
-            audio_language: prefs.audio_language,
-            subtitle_language: prefs.subtitle_language,
-            auto_skip: on,
-        })
-            .then(res => setPrefs(res.data))
+        savePreferences({ auto_skip: on })
             .catch(err => toast.error(err, "Couldn't save your playback settings"))
             .finally(() => setSaving(false));
     }
