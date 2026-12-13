@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { X, Music } from "lucide-react"
+import { X, Music, MonitorSmartphone } from "lucide-react"
 import useAudioStore, { upcomingTrack } from "../../stores/useAudioStore"
 import useSidebarStore from "../../stores/useSidebarStore"
 import api from "../../services/api"
@@ -24,7 +24,7 @@ const SIGNED_FOR_MS = 30 * 60 * 1000
 const MEDIA_ACTIONS = ["play", "pause", "previoustrack", "nexttrack", "seekto", "seekbackward", "seekforward"]
 
 export default function AudioPlayer() {
-    const { currentTrack, isPlaying, pause, resume, stop, queue, shuffle, repeat, toggleShuffle, cycleRepeat, source } = useAudioStore()
+    const { currentTrack, isPlaying, pause, resume, stop, queue, shuffle, repeat, toggleShuffle, cycleRepeat, source, pickedUpFrom, handedOffTo } = useAudioStore()
     // the bar starts where the sidebar ends
     const sidebarCollapsed = useSidebarStore(state => state.collapsed)
     // the video player, readers and login page fill the screen: no tab bar or sidebar to sit beside
@@ -70,6 +70,8 @@ export default function AudioPlayer() {
 
     const remintedRef = useRef(false)
     const lastSavedRef = useRef(0)
+    // the track the audio element has loaded
+    const loadedRef = useRef(null)
     // how long the current track has been listened to, for counting plays
     const listeningRef = useRef(null)
 
@@ -168,12 +170,16 @@ export default function AudioPlayer() {
         else resume()
     }
 
-    // play/pause when store state changes, remembering where a pause left off
+    // play/pause when store state changes, remembering where a pause left off. Playing the
+    // loaded track saves straight away too, which takes the session over from another device
+    // (a new track saves once it loads)
     useEffect(() => {
         const audio = audioRef.current
         if (!audio) return
         if (isPlaying) {
             audio.play().catch(() => {})
+            const { currentTrack: playing, save } = useAudioStore.getState()
+            if (audio.currentSrc && loadedRef.current === playing?.id) save(audio.currentTime)
         } else {
             audio.pause()
             // before a track has loaded there is no position yet, saving 0 would lose a restored one
@@ -183,7 +189,6 @@ export default function AudioPlayer() {
 
     // load new track when currentTrack changes, from where a restored queue left off. Signed out,
     // the stream can't be fetched, so a track waits for the login page to be left
-    const loadedRef = useRef(null)
     useEffect(() => {
         const audio = audioRef.current
         if (!audio || !currentTrack || onLogin) return
@@ -215,14 +220,48 @@ export default function AudioPlayer() {
         audioRef.current.muted = muted
     }, [volume, muted, visible])
 
-    // the position is saved every few seconds while playing; this catches closing the tab between
+    // the position is saved every few seconds while playing; this catches closing the tab, or
+    // leaving it (phones often don't say when a backgrounded tab closes), between
     useEffect(() => {
         function saveNow() {
-            if (audioRef.current) useAudioStore.getState().save(audioRef.current.currentTime)
+            if (audioRef.current?.currentSrc) useAudioStore.getState().save(audioRef.current.currentTime, { keepalive: true })
+        }
+        function onHidden() {
+            if (document.visibilityState === "hidden") saveNow()
         }
         window.addEventListener("pagehide", saveNow)
-        return () => window.removeEventListener("pagehide", saveNow)
+        document.addEventListener("visibilitychange", onHidden)
+        return () => {
+            window.removeEventListener("pagehide", saveNow)
+            document.removeEventListener("visibilitychange", onHidden)
+        }
     }, [])
+
+    // opening the app, or coming back to it, takes up what another device was playing, paused
+    // where it got to. Not while something plays here: that's this device's own
+    useEffect(() => {
+        if (onLogin) return
+        let cancelled = false
+        async function check() {
+            if (document.visibilityState !== "visible") return
+            const pickedUp = await useAudioStore.getState().pickUp()
+            const audio = audioRef.current
+            if (cancelled || !pickedUp || !audio) return
+            // the same track already loaded here doesn't load again, so it moves to the new place
+            const { currentTrack: track, resumeAt } = useAudioStore.getState()
+            if (loadedRef.current === track?.id && audio.currentSrc) {
+                audio.currentTime = resumeAt
+                lastSavedRef.current = resumeAt
+                setProgress(resumeAt)
+            }
+        }
+        check()
+        document.addEventListener("visibilitychange", check)
+        return () => {
+            cancelled = true
+            document.removeEventListener("visibilitychange", check)
+        }
+    }, [onLogin])
 
     // Space plays and pauses on library pages; the video player and readers have their own keys
     useEffect(() => {
@@ -448,7 +487,15 @@ export default function AudioPlayer() {
                     )}
                     <div className="min-w-0">
                         <p className="text-sm font-medium truncate">{currentTrack.title}</p>
-                        <p className="text-xs text-base-content/60 truncate">{currentTrack.artist}</p>
+                        {/* handing off between devices shows here until playing starts again */}
+                        {handedOffTo || pickedUpFrom ? (
+                            <p className="flex items-center gap-1 text-xs text-primary truncate" role="status">
+                                <MonitorSmartphone size={12} className="shrink-0" aria-hidden="true"/>
+                                <span className="truncate">{handedOffTo ? `Playing on ${handedOffTo}` : `Picked up from ${pickedUpFrom}`}</span>
+                            </p>
+                        ) : (
+                            <p className="text-xs text-base-content/60 truncate">{currentTrack.artist}</p>
+                        )}
                     </div>
                 </button>
 
