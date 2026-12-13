@@ -250,6 +250,10 @@ func (s *Server) routes() {
 			r.Get("/music/recommended", musicHandler.GetRecommended)
 			r.Get("/music/artists", musicHandler.GetArtists)
 			r.Post("/music/{id}/plays", musicHandler.RecordPlay)
+			// what's playing, for picking it up on another device
+			r.Get("/me/music/session", musicHandler.GetSession)
+			r.Put("/me/music/session", musicHandler.PutSession)
+			r.Delete("/me/music/session", musicHandler.DeleteSession)
 			r.Get("/music/{id}/lyrics", musicHandler.GetLyrics)
 
 			// List Handler endpoints
