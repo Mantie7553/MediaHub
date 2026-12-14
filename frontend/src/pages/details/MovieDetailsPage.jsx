@@ -9,13 +9,14 @@ import { openViewer } from "../../utils/navigation";
 import { useMediaItem, useUserContent, useRemoveFromList, usePrepareStream } from "../../hooks";
 import DeleteFromServerButton from "../../components/DeleteFromServerButton";
 import Format from "../../utils/format";
-import { ListPlus, PencilLine, Play, RotateCcw, Upload } from "lucide-react";
+import { Combine, ListPlus, PencilLine, Play, RotateCcw, Upload } from "lucide-react";
 import DetailsHero from "../../components/details/DetailsHero";
 import { ActionMenu, ActionMenuItem, ListStatusMenu } from "../../components/details/Menus";
 import WishlistButton from "../../components/WishlistButton";
 import useWishlistStore from "../../stores/useWishlistStore";
 import EditDetailsModal from "../../components/modals/EditDetailsModal";
 import UploadFilesModal from "../../components/modals/UploadFilesModal";
+import MergeMovieModal from "../../components/modals/MergeMovieModal";
 import { userIsAdmin } from "../../utils/auth";
 import { saveListEntry } from "../../services/mediaService";
 import useCollectionPicker from "../../hooks/useCollectionPicker";
@@ -34,6 +35,7 @@ export default function MovieDetailsPage() {
     const uploadRef = useRef(null);
     // a cover just uploaded, with a version so the browser doesn't show the one it cached
     const [newCover, setNewCover] = useState(null);
+    const [merging, setMerging] = useState(false);
     const isAdmin = userIsAdmin();
 
     function updateStatus(status) {
@@ -104,6 +106,7 @@ export default function MovieDetailsPage() {
                         <ActionMenuItem icon={ListPlus} label="Add to a collection…" onClick={() => picker.open({ id, type: movie.type, title: movie.title })}/>
                         {isAdmin && <>
                             <ActionMenuItem icon={PencilLine} label="Edit details…" onClick={() => editRef.current.showModal()}/>
+                            <ActionMenuItem icon={Combine} label="Merge with another movie…" onClick={() => setMerging(true)}/>
                             {!movie.metadata.file_path && <ActionMenuItem icon={Upload} label="Add the movie file…" onClick={() => uploadRef.current.showModal()}/>}
                             <DeleteFromServerButton asMenuItem item={{ id, title: movie.title, type: movie.type }} />
                         </>}
@@ -125,6 +128,16 @@ export default function MovieDetailsPage() {
             {isAdmin && <>
                 <EditDetailsModal dialogRef={editRef} item={movie} html onSaved={({ cover }) => { setNewCover(cover ?? null); refetch(false); }}/>
                 <UploadFilesModal dialogRef={uploadRef} kind="movie" target={{ id, title: movie.title }} onAdded={() => refetch(false)}/>
+                <MergeMovieModal
+                    open={merging}
+                    onClose={() => setMerging(false)}
+                    item={{ id, title: movie.title }}
+                    onMerged={keepId => {
+                        refresh();
+                        if (keepId !== id) navigate(`/movies/${keepId}`, { replace: true });
+                        else refetch(false);
+                    }}
+                />
             </>}
             {picker.modal}
         </div>
