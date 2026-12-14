@@ -8,7 +8,14 @@ type sonarrPayload struct {
 	Episodes     []sonarrEpisode `json:"episodes"`
 	DeleteReason string          `json:"deleteReason"`
 	// a Download replacing a file it already had
-	IsUpgrade bool `json:"isUpgrade"`
+	IsUpgrade   bool        `json:"isUpgrade"`
+	EpisodeFile webhookFile `json:"episodeFile"`
+}
+
+// the file a Download brought
+type webhookFile struct {
+	// its quality's name, "Bluray-1080p"
+	Quality string `json:"quality"`
 }
 
 type sonarrSeries struct {
@@ -29,7 +36,8 @@ type radarrPayload struct {
 	Movie        radarrMovie `json:"movie"`
 	DeleteReason string      `json:"deleteReason"`
 	// a Download replacing a file it already had
-	IsUpgrade bool `json:"isUpgrade"`
+	IsUpgrade bool        `json:"isUpgrade"`
+	MovieFile webhookFile `json:"movieFile"`
 }
 
 type radarrMovie struct {
