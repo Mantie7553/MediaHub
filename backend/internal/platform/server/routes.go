@@ -382,6 +382,10 @@ func (s *Server) routes() {
 			r.Post("/admin/anime/{id}/series", syncHandler.AttachToSeries)
 			r.Get("/admin/anime-series-links", syncHandler.GetSeriesLinks)
 			r.Delete("/admin/anime-series-links/{anilist_id}", syncHandler.DeleteSeriesLink)
+			// the same film saved as two movie titles, folded into one: a dry run, then the merge
+			r.Get("/admin/movies", syncHandler.GetMovies)
+			r.Get("/admin/movie-merges", syncHandler.GetMovieMerges)
+			r.Post("/admin/movie-merges", syncHandler.MergeMovies)
 
 			// User Handler endpoints
 			r.Get("/admin/users", usersHandler.GetAll)
