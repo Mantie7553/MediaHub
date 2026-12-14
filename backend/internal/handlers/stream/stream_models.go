@@ -101,5 +101,5 @@ type streamResponse struct {
 
 type skipResponse struct {
 	Segments []aniskip.Segment `json:"segments"`
-	Source   string            `json:"source,omitempty"` // chapters or aniskip
+	Source   string            `json:"source,omitempty"` // chapters, aniskip or fingerprint
 }

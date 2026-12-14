@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Mantie7553/MediaHub/backend/internal/clients/aniskip"
+	"github.com/Mantie7553/MediaHub/backend/internal/introscan"
 	"github.com/Mantie7553/MediaHub/backend/internal/platform/logger"
 	"github.com/Mantie7553/MediaHub/backend/internal/platform/utils"
 	"github.com/go-chi/chi/v5"
@@ -67,6 +68,15 @@ func (h *Handler) SkipTimes(w http.ResponseWriter, r *http.Request) {
 		} else if len(segments) > 0 {
 			resp = skipResponse{Segments: segments, Source: "aniskip"}
 		}
+		// the intro the scan found from the season's audio, for shows AniSkip doesn't cover.
+		// Playback never waits on a scan: an episode not scanned yet has none
+		if len(resp.Segments) == 0 {
+			if segments, err := introscan.Saved(h.db, mediaID, filePath); err != nil {
+				logger.Warn("scanned intro of episode %s: %v", mediaID, err)
+			} else if len(segments) > 0 {
+				resp = skipResponse{Segments: segments, Source: introscan.Source}
+			}
+		}
 	}
 	utils.JSON(w, resp)
 }
@@ -123,7 +133,7 @@ func (h *Handler) aniskipSegments(episodeID, filePath string, length float64) ([
 	var cachedJSON []byte
 	var fetchedAt time.Time
 	err = h.db.QueryRow(
-		`SELECT file_path, segments, fetched_at FROM skip_times WHERE episode_id = $1`,
+		`SELECT file_path, segments, fetched_at FROM skip_times WHERE episode_id = $1 AND source = 'aniskip'`,
 		episodeID,
 	).Scan(&cachedPath, &cachedJSON, &fetchedAt)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -145,9 +155,9 @@ func (h *Handler) aniskipSegments(episodeID, filePath string, length float64) ([
 		return nil, err
 	}
 	if _, err := h.db.Exec(
-		`INSERT INTO skip_times (episode_id, file_path, segments, fetched_at) VALUES ($1, $2, $3, NOW())
+		`INSERT INTO skip_times (episode_id, file_path, segments, fetched_at, source) VALUES ($1, $2, $3, NOW(), 'aniskip')
 		ON CONFLICT (episode_id) DO UPDATE SET
-		file_path = EXCLUDED.file_path, segments = EXCLUDED.segments, fetched_at = EXCLUDED.fetched_at`,
+		file_path = EXCLUDED.file_path, segments = EXCLUDED.segments, fetched_at = EXCLUDED.fetched_at, source = 'aniskip'`,
 		episodeID, filePath, encoded,
 	); err != nil {
 		logger.Warn("could not save skip times for episode %s: %v", episodeID, err)

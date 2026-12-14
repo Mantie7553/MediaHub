@@ -7,6 +7,7 @@ import MediaTypesSection from "./MediaTypesSection";
 import LibrarySyncSection from "./LibrarySyncSection";
 import AnimeMergeSection from "./AnimeMergeSection";
 import SeriesLinksSection from "./SeriesLinksSection";
+import IntroScanSection from "./IntroScanSection";
 import PageHeader from "../../components/layout/PageHeader";
 
 /**
@@ -28,6 +29,7 @@ export default function SettingsPage() {
                 </div>
                 {isAdmin && <div className="grid gap-6">
                     <LibrarySyncSection />
+                    <IntroScanSection />
                     <AnimeMergeSection />
                     <SeriesLinksSection />
                 </div>}

@@ -29,6 +29,7 @@ import (
 	"github.com/Mantie7553/MediaHub/backend/internal/handlers/sync"
 	"github.com/Mantie7553/MediaHub/backend/internal/handlers/users"
 	"github.com/Mantie7553/MediaHub/backend/internal/handlers/webhooks"
+	"github.com/Mantie7553/MediaHub/backend/internal/introscan"
 	"github.com/Mantie7553/MediaHub/backend/internal/platform/archive"
 	"github.com/Mantie7553/MediaHub/backend/internal/platform/auth"
 	"github.com/Mantie7553/MediaHub/backend/internal/platform/logger"
@@ -44,6 +45,7 @@ type Server struct {
 	search   *search.Handler
 	insights *insights.Handler
 	notes    *notifications.Handler
+	intros   *introscan.Scanner
 }
 
 func New(db *sql.DB) *Server {
@@ -68,6 +70,8 @@ func (s *Server) StartBackgroundJobs() {
 	} else if len(links) > 0 {
 		logger.Info("laid %d anime series links over Fribb's list", len(links))
 	}
+	// before the schedule, so the first sync can queue intro scans
+	s.intros.Start(context.Background())
 	s.sync.StartSchedule()
 	s.search.WarmDiscovery()
 	s.insights.StartDailySnapshots()
@@ -132,6 +136,8 @@ func (s *Server) routes() {
 	streamHandler := stream.NewHandler(s.db)
 	syncHandler := sync.NewHandler(s.db)
 	s.sync = syncHandler
+	s.intros = introscan.New(s.db)
+	syncHandler.UseIntroScanner(s.intros)
 	webhooksHandler := webhooks.NewHandler(s.db, syncHandler)
 	usersHandler := users.NewHandler(s.db)
 	insightsHandler := insights.NewHandler(s.db)
@@ -382,6 +388,9 @@ func (s *Server) routes() {
 			r.Post("/admin/anime/{id}/series", syncHandler.AttachToSeries)
 			r.Get("/admin/anime-series-links", syncHandler.GetSeriesLinks)
 			r.Delete("/admin/anime-series-links/{anilist_id}", syncHandler.DeleteSeriesLink)
+			// TV intros found from the audio a season's episodes share
+			r.Get("/admin/intro-scan", syncHandler.GetIntroScan)
+			r.Post("/admin/intro-scan", syncHandler.StartIntroScan)
 
 			// User Handler endpoints
 			r.Get("/admin/users", usersHandler.GetAll)

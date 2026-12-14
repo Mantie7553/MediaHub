@@ -290,6 +290,8 @@ func TestAnimeSeriesLinkRoutesAreAdminOnly(t *testing.T) {
 		{http.MethodPost, "/api/admin/anime/00000000-0000-0000-0000-000000000001/series"},
 		{http.MethodGet, "/api/admin/anime-series-links"},
 		{http.MethodDelete, "/api/admin/anime-series-links/918"},
+		{http.MethodGet, "/api/admin/intro-scan"},
+		{http.MethodPost, "/api/admin/intro-scan"},
 	}
 	for _, route := range routes {
 		for _, c := range []struct {
