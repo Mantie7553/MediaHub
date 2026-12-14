@@ -59,6 +59,23 @@ func TestReadyBody(t *testing.T) {
 	}
 }
 
+func TestUpgradeBody(t *testing.T) {
+	cases := []struct{ what, quality, want string }{
+		{"S01E05", "Bluray-1080p", "S01E05 now Bluray-1080p"},
+		{"12 episodes", "", "Upgraded: 12 episodes"},
+		{"", "WEBDL-1080p", "Now WEBDL-1080p"},
+		{"", "", "A better copy came in"},
+	}
+	for _, c := range cases {
+		if got := upgradeBody(c.what, c.quality); got != c.want {
+			t.Errorf("upgradeBody(%q, %q) = %q, want %q", c.what, c.quality, got, c.want)
+		}
+	}
+	if UpgradeKey("x") == TitleKey("x") {
+		t.Error("an upgrade must not replace a title's ready / new parts notification")
+	}
+}
+
 func TestUserKeysStayApartFromAdmins(t *testing.T) {
 	// resolving the admins' request notification must leave the requester's alone
 	if MyRequestKey("r1") == RequestKey("r1") {

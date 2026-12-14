@@ -1,4 +1,4 @@
-import { AlertTriangle, BookOpen, CheckCircle2, Download, Hourglass, Inbox, PlayCircle, Sparkles, XCircle } from "lucide-react"
+import { AlertTriangle, ArrowUpCircle, BookOpen, CheckCircle2, Download, Hourglass, Inbox, PlayCircle, Sparkles, XCircle } from "lucide-react"
 
 /**
  * How each kind of notification looks: its icon, a short label and the tone of its icon
@@ -13,6 +13,7 @@ export const notificationKinds = {
     request_rejected: { icon: XCircle, label: "Not approved", tone: "text-error bg-error/12" },
     title_ready: { icon: PlayCircle, label: "Ready", tone: "text-primary bg-primary/12" },
     new_parts: { icon: Sparkles, label: "New", tone: "text-accent bg-accent/12" },
+    upgraded: { icon: ArrowUpCircle, label: "Better copy", tone: "text-info bg-info/12" },
 }
 
 /**
@@ -22,6 +23,7 @@ export const notificationKinds = {
 export const notificationSettings = [
     { kind: "title_ready", title: "Your requests are ready", hint: "When something you asked for arrives." },
     { kind: "new_parts", title: "New episodes and chapters", hint: "For titles you requested, wishlisted or are watching or reading." },
+    { kind: "upgraded", title: "Better copies", hint: "When a title you're watching, planning to watch or wishlisted gets a better quality file." },
     { kind: "request_approved", title: "Requests approved", hint: "When an admin approves something you asked for." },
     { kind: "request_rejected", title: "Requests not approved", hint: "When an admin turns down a request, and why." },
     { kind: "approval_needed", title: "Requests to approve", hint: "Someone asked for something that needs your approval." },
@@ -33,7 +35,7 @@ export const notificationSettings = [
 
 /**
  * The settings a user has, in order: the ones the server sent them
- * @param {Record<string, boolean>} prefs kind → on, from /me/notification-prefs
+ * @param {Record<string, boolean>} prefs kind â†’ on, from /me/notification-prefs
  */
 export function settingsFor(prefs) {
     return notificationSettings.filter(s => s.kind in (prefs ?? {}))
