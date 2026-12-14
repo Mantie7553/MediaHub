@@ -105,7 +105,24 @@ func (h *Handler) SyncSeriesByID(seriesID int) error {
 	if err != nil {
 		logger.Error("failed to fetch fribb anime-list map: %s", err.Error())
 	}
-	return h.syncSeries(s, maps)
+	if err := h.syncSeries(s, maps); err != nil {
+		return err
+	}
+	h.queueIntroScan(seriesID)
+	return nil
+}
+
+// scan a Sonarr series' new episodes for their intro, once the sync has them
+func (h *Handler) queueIntroScan(seriesID int) {
+	if h.intros == nil {
+		return
+	}
+	var mediaItemID string
+	if err := h.db.QueryRow(`SELECT media_item_id FROM sonarr_items WHERE sonarr_series_id = $1`, seriesID).
+		Scan(&mediaItemID); err != nil {
+		return
+	}
+	h.intros.QueueTitle(mediaItemID)
 }
 
 /*

@@ -136,6 +136,15 @@ func (h *Handler) runFullSync(trigger string) {
 		h.runner.mu.Unlock()
 	}
 
+	// episodes the sync brought in get their intros found, one title at a time in the background
+	if h.intros != nil {
+		if n, err := h.intros.QueueAll(); err != nil {
+			logger.Warn("queueing intro scans: %v", err)
+		} else if n > 0 {
+			logger.Info("queued %d titles to find their intros", n)
+		}
+	}
+
 	// the nightly run also downloads new manga chapters, once the library is up to date. It runs
 	// on its own, so the sync shows as finished while chapters download
 	if trigger == "schedule" {

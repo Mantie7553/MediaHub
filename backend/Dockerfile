@@ -13,7 +13,8 @@ FROM debian:trixie-slim
 
 ARG YTDLP_VERSION=2026.08.19
 
-# ffmpeg/ffprobe for streaming (Debian's build has libx264 and VAAPI), mesa for AMD/Intel VAAPI
+# ffmpeg/ffprobe for streaming (Debian's build has libx264, VAAPI, and Chromaprint for finding TV
+# intros), mesa for AMD/Intel VAAPI
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg mesa-va-drivers ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*

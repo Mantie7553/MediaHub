@@ -2,6 +2,7 @@ package sync
 
 import (
 	"database/sql"
+	"github.com/Mantie7553/MediaHub/backend/internal/introscan"
 
 	"github.com/Mantie7553/MediaHub/backend/internal/clients/anilist"
 	"github.com/Mantie7553/MediaHub/backend/internal/clients/arr"
@@ -19,7 +20,16 @@ type Handler struct {
 	items    keyedLocks // one sync of a series or movie at a time, webhook or full sync
 	// tells users a title got parts that never had a file before
 	arrived func(mediaItemID string, added int)
+	// finds TV intros once a series' episodes are in, nil for none
+	intros *introscan.Scanner
 }
+
+/*
+Function:	UseIntroScanner
+Purpose:	queue intro scans after syncs: a series' after its webhook sync, and every title still
+needing one after a full sync
+*/
+func (h *Handler) UseIntroScanner(s *introscan.Scanner) { h.intros = s }
 
 func NewHandler(db *sql.DB) *Handler {
 	return &Handler{
