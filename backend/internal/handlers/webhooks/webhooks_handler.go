@@ -20,17 +20,33 @@ type Syncer interface {
 	SyncMovieByID(movieID int) error
 }
 
-// The sync tells users about episodes and movies that had a file for the first time, so an
-// upgrade or rename tells nobody and a Download the nightly sync already found isn't told twice
+// The sync tells users about episodes and movies that had a file for the first time, so a
+// Download the nightly sync already found isn't told twice. An upgrade is told here, to the users
+// still to watch the title; a rename tells nobody
 type Handler struct {
 	db     *sql.DB
 	syncer Syncer
 	// runs a sync; in the background, so Sonarr / Radarr aren't kept waiting on AniList
 	run func(func())
+	// tells users about an upgrade, once its sync is done
+	upgraded func(u upgrade)
+}
+
+// an upgrade a Download brought, to tell users about
+type upgrade struct {
+	// where MediaHub links its titles to the app's ids, never user input
+	table, column string
+	// the series or movie id in Sonarr / Radarr
+	arrID int
+	// which part was upgraded, "" for a movie
+	what    string
+	quality string
 }
 
 func NewHandler(db *sql.DB, syncer Syncer) *Handler {
-	return &Handler{db: db, syncer: syncer, run: func(f func()) { go f() }}
+	h := &Handler{db: db, syncer: syncer, run: func(f func()) { go f() }}
+	h.upgraded = h.notifyUpgraded
+	return h
 }
 
 // what a webhook event asks MediaHub to do
@@ -89,9 +105,17 @@ func (h *Handler) SonarrWebhook(w http.ResponseWriter, r *http.Request) {
 		title, body := payload.Series.Title, grabSummary(payload.Episodes)
 		h.run(func() { h.notifyGrabbed("sonarr_items", "sonarr_series_id", seriesID, "anime", title, body) })
 	case syncItem:
+		var up *upgrade
+		if isUpgrade(payload.EventType, payload.IsUpgrade) {
+			up = &upgrade{"sonarr_items", "sonarr_series_id", seriesID, episodeSummary(payload.Episodes), payload.EpisodeFile.Quality}
+		}
 		h.run(func() {
 			if err := h.syncer.SyncSeriesByID(seriesID); err != nil {
 				logger.Error("webhook sync of Sonarr series %d failed: %s", seriesID, err.Error())
+				return
+			}
+			if up != nil {
+				h.upgraded(*up)
 			}
 		})
 	case clearFiles:
@@ -146,9 +170,17 @@ func (h *Handler) RadarrWebhook(w http.ResponseWriter, r *http.Request) {
 			h.notifyGrabbed("radarr_items", "radarr_movie_id", movieID, "movie", title, "Grabbed by Radarr")
 		})
 	case syncItem:
+		var up *upgrade
+		if isUpgrade(payload.EventType, payload.IsUpgrade) {
+			up = &upgrade{"radarr_items", "radarr_movie_id", movieID, "", payload.MovieFile.Quality}
+		}
 		h.run(func() {
 			if err := h.syncer.SyncMovieByID(movieID); err != nil {
 				logger.Error("webhook sync of Radarr movie %d failed: %s", movieID, err.Error())
+				return
+			}
+			if up != nil {
+				h.upgraded(*up)
 			}
 		})
 	case clearFiles:
@@ -202,16 +234,49 @@ func (h *Handler) notifyGrabbed(table, column string, arrID int, mediaType, titl
 	notify.Grabbed(h.db, mediaItemID.String, linkType, title, "grab:"+key, body)
 }
 
+// whether an event is a Download that replaced a file the app already had
+func isUpgrade(eventType string, upgraded bool) bool {
+	return eventType == "Download" && upgraded
+}
+
+/*
+Function:	notifyUpgraded
+Purpose:	tell the users still to watch a title that it has a better copy. A series or movie
+MediaHub doesn't have tells nobody
+*/
+func (h *Handler) notifyUpgraded(u upgrade) {
+	var mediaItemID string
+	err := h.db.QueryRow(
+		`SELECT media_item_id::text FROM `+u.table+` WHERE `+u.column+` = $1 LIMIT 1`, u.arrID,
+	).Scan(&mediaItemID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return
+	}
+	if err != nil {
+		logger.Warn("looking up %s %d to notify about its upgrade: %s", u.column, u.arrID, err.Error())
+		return
+	}
+	notify.TitleUpgraded(h.db, mediaItemID, u.what, u.quality)
+}
+
 /*
 Function:	grabSummary
 Purpose:	what a Sonarr grab is of: "S01E05 grabbed by Sonarr", or how many episodes
 */
 func grabSummary(episodes []sonarrEpisode) string {
+	if len(episodes) == 0 {
+		return "Grabbed by Sonarr"
+	}
+	return episodeSummary(episodes) + " grabbed by Sonarr"
+}
+
+// which episodes an event is about: "S01E05", or how many; "" for none
+func episodeSummary(episodes []sonarrEpisode) string {
 	switch len(episodes) {
 	case 0:
-		return "Grabbed by Sonarr"
+		return ""
 	case 1:
-		return fmt.Sprintf("S%02dE%02d grabbed by Sonarr", episodes[0].SeasonNumber, episodes[0].EpisodeNumber)
+		return fmt.Sprintf("S%02dE%02d", episodes[0].SeasonNumber, episodes[0].EpisodeNumber)
 	}
-	return fmt.Sprintf("%d episodes grabbed by Sonarr", len(episodes))
+	return fmt.Sprintf("%d episodes", len(episodes))
 }

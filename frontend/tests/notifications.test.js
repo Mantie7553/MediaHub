@@ -52,7 +52,7 @@ describe("badge count", () => {
 
 describe("user notifications", () => {
     it("every kind has a look and a setting", () => {
-        for (const kind of ["request_approved", "request_rejected", "title_ready", "new_parts"]) {
+        for (const kind of ["request_approved", "request_rejected", "title_ready", "new_parts", "upgraded"]) {
             expect(notificationKinds[kind]).toBeDefined()
         }
         expect(notificationSettings.map(s => s.kind).sort()).toEqual(Object.keys(notificationKinds).sort())

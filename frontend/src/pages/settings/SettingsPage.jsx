@@ -8,6 +8,7 @@ import LibrarySyncSection from "./LibrarySyncSection";
 import AnimeMergeSection from "./AnimeMergeSection";
 import SeriesLinksSection from "./SeriesLinksSection";
 import IntroScanSection from "./IntroScanSection";
+import MovieMergeSection from "./MovieMergeSection";
 import PageHeader from "../../components/layout/PageHeader";
 
 /**
@@ -32,6 +33,7 @@ export default function SettingsPage() {
                     <IntroScanSection />
                     <AnimeMergeSection />
                     <SeriesLinksSection />
+                    <MovieMergeSection />
                 </div>}
             </div>
         </div>

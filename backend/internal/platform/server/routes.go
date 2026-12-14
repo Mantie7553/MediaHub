@@ -391,6 +391,10 @@ func (s *Server) routes() {
 			// TV intros found from the audio a season's episodes share
 			r.Get("/admin/intro-scan", syncHandler.GetIntroScan)
 			r.Post("/admin/intro-scan", syncHandler.StartIntroScan)
+			// the same film saved as two movie titles, folded into one: a dry run, then the merge
+			r.Get("/admin/movies", syncHandler.GetMovies)
+			r.Get("/admin/movie-merges", syncHandler.GetMovieMerges)
+			r.Post("/admin/movie-merges", syncHandler.MergeMovies)
 
 			// User Handler endpoints
 			r.Get("/admin/users", usersHandler.GetAll)

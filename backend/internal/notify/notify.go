@@ -30,12 +30,13 @@ const (
 	KindRequestRejected = "request_rejected"
 	KindTitleReady      = "title_ready"
 	KindNewParts        = "new_parts"
+	KindUpgraded        = "upgraded"
 )
 
 // AdminKinds are only sent to admins, UserKinds to anyone
 var (
 	AdminKinds = []string{KindApprovalNeeded, KindDownloadFailed, KindDownloading, KindByHand, KindDownloadStuck}
-	UserKinds  = []string{KindRequestApproved, KindRequestRejected, KindTitleReady, KindNewParts}
+	UserKinds  = []string{KindRequestApproved, KindRequestRejected, KindTitleReady, KindNewParts, KindUpgraded}
 )
 
 /*
@@ -168,6 +169,7 @@ func NoReleaseKey(requestID string) string { return "norelease:" + requestID }
 func MyRequestKey(requestID string) string { return "myrequest:" + requestID }
 func TitleKey(mediaItemID string) string   { return "title:" + mediaItemID }
 func AlbumKey(albumID string) string       { return "album:" + albumID }
+func UpgradeKey(mediaItemID string) string { return "upgrade:" + mediaItemID }
 
 // the Downloads page, showing one request or job
 func RequestLink(requestID string) string { return "/downloads?request=" + requestID }

@@ -166,6 +166,56 @@ func arrived(db *sql.DB, mediaItemID string, added int, tellFollowers bool) {
 }
 
 /*
+Function:	TitleUpgraded
+Purpose:	tell the users still to watch a title that Sonarr / Radarr swapped its file for a better
+copy: the ones wishlisting it, watching it or planning to. Those who finished it aren't told.
+One unread notification a title, so a season of upgrades is one, refreshed by each
+Params:
+  - db: the database
+  - mediaItemID: the title
+  - what: which part was upgraded ("S01E05", "12 episodes"), "" for a movie
+  - quality: the new copy's quality ("Bluray-1080p"), "" when unknown
+*/
+func TitleUpgraded(db *sql.DB, mediaItemID, what, quality string) {
+	var title, mediaType string
+	if err := db.QueryRow(`SELECT title, type::text FROM media_items WHERE id = $1`, mediaItemID).
+		Scan(&title, &mediaType); err != nil {
+		logger.Warn("looking up %s to notify about its upgrade: %s", mediaItemID, err.Error())
+		return
+	}
+	following, err := scanIDs(db.Query(
+		`SELECT user_id::text FROM user_wishlist WHERE media_item_id = $1
+		UNION SELECT user_id::text FROM user_media_status
+			WHERE media_item_id = $1 AND status IN ('current', 'planned', 'wishlist')`,
+		mediaItemID,
+	))
+	if err != nil {
+		logger.Warn("finding who follows %s: %s", mediaItemID, err.Error())
+	}
+	_, others := splitRecipients(nil, following)
+	Users(db, others, Notification{
+		Kind:  KindUpgraded,
+		Title: "Better copy of " + title,
+		Body:  upgradeBody(what, quality),
+		Link:  DetailsLink(mediaType, mediaItemID, ""),
+		Key:   UpgradeKey(mediaItemID),
+	})
+}
+
+// "S01E05 now Bluray-1080p", "Now WEBDL-1080p", "Upgraded: 12 episodes"
+func upgradeBody(what, quality string) string {
+	switch {
+	case what != "" && quality != "":
+		return what + " now " + quality
+	case what != "":
+		return "Upgraded: " + what
+	case quality != "":
+		return "Now " + quality
+	}
+	return "A better copy came in"
+}
+
+/*
 Function:	AlbumArrived
 Purpose:	tell the requesters of an album it's ready, once all its tracks have downloaded: its
 open requests are complete then
