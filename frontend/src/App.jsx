@@ -18,6 +18,7 @@ import {
 import { LightNovelReader, MangaReader, PlayerPage } from './pages/viewer'
 import UserManagementPage from './pages/management/UserManagementPage'
 import InsightsPage from './pages/insights/InsightsPage'
+import AccountPage from './pages/account/AccountPage'
 import NotificationsPage from './pages/notifications/NotificationsPage'
 import AudioPlayer from './pages/viewer/AudioPlayer'
 import Toaster from './components/Toaster'
@@ -59,6 +60,7 @@ function App() {
           <Route path='/notifications' element={<NotificationsPage/>} />
           <Route path="/discover" element={<Discover />} />
           <Route path="/settings" element={<SettingsPage/>} />
+          <Route path="/account" element={<AccountPage/>} />
           <Route path="/anime/:id" element={<AnimeDetailsPage/>} />
           {/* regular shows are series like anime, on the same page without the anime-only parts */}
           <Route path="/tv/:id" element={<AnimeDetailsPage/>} />

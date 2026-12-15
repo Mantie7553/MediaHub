@@ -1,5 +1,5 @@
 import { isHomePath } from "../../utils/homePages"
-import { BarChart3, Bell, Compass, Download, LayoutDashboard, Settings, Users } from "lucide-react"
+import { BarChart3, Bell, Compass, Download, LayoutDashboard, Settings, UserRound, Users } from "lucide-react"
 
 /**
  * The app's main pages, shared by the desktop sidebar and the mobile tab bar
@@ -20,6 +20,8 @@ export default function navItems(role) {
             { path: "/users", title: "Users", short: "Users", icon: Users, group: "admin" },
             { path: "/insights", title: "Insights", short: "Insights", icon: BarChart3, group: "admin" },
         ] : []),
+        // the user's own stats
+        { path: "/account", title: "Account", short: "Account", icon: UserRound, group: "footer" },
         { path: "/settings", title: "Settings", short: "Settings", icon: Settings, group: "footer" },
     ]
 }

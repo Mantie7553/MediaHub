@@ -11,6 +11,7 @@ import { ReaderSkeleton, TextSkeleton } from "../../components/states/Skeletons"
 import { exitViewer, switchViewer } from "../../utils/navigation"
 import ReaderToolbar from "../../components/ReaderToolbar"
 import useDocumentTitle from "../../hooks/useDocumentTitle"
+import useReadingTime from "../../hooks/useReadingTime"
 import { sanitizeHtml } from "../../utils/sanitize"
 import {
     BLOCK_SELECTOR, anchorAtTop, blockBelow, bookmarkBlockForTap, getBlocks, savedPositionKey, scrollToAnchor,
@@ -26,6 +27,8 @@ const BOOKMARK_MARGIN = 24
 export default function LightNovelReader() {
     const { id, volumeId } = useParams()
     const { item: ln, loading, error, notFound, refetch } = useMediaItem(id)
+    // counted across volumes, the reader stays open between them
+    useReadingTime(id)
 
     if (loading) return <ReaderSkeleton variant="text" />
     if (notFound) return <NotFound title="Light novel not found" hint="This light novel isn't in the library any more." />
