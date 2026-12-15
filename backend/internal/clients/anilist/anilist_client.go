@@ -67,8 +67,9 @@ const searchQuery = `query ($search: String, $type: MediaType, $perPage: Int, $f
   }
 }`
 
-// getByIDQuery is the GraphQL document used by GetByID. Same fields as searchQuery,
-// but at the Media root instead of nested inside Page.
+// getByIDQuery is the GraphQL document used by GetByID. Same fields as searchQuery, but at
+// the Media root instead of nested inside Page, with only the main studios (not the producers)
+// and the staff, for a book's author
 const getByIDQuery = `query ($id: Int) {
   Media(id: $id) {
     id
@@ -82,8 +83,9 @@ const getByIDQuery = `query ($id: Int) {
     volumes
     coverImage { large medium }
     genres
-    studios { nodes { name } }
+    studios(isMain: true) { nodes { name } }
     startDate { year month day }
+    staff(perPage: 10, sort: RELEVANCE) { edges { role node { name { full } } } }
   }
 }`
 

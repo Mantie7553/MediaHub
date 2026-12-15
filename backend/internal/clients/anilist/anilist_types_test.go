@@ -11,3 +11,21 @@ func TestLibraryStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestMediaAuthor(t *testing.T) {
+	m := Media{Staff: []StaffCredit{
+		{Name: "Ilya Kuvshinov", Role: "Illustration"},
+		{Name: "Reki Kawahara", Role: "Story (vol 1-20)"},
+		{Name: "Someone Else", Role: "Translator (English)"},
+	}}
+	if got := m.Author(); got != "Reki Kawahara" {
+		t.Errorf("Author() = %q, want the story credit", got)
+	}
+	m.Staff = append(m.Staff, StaffCredit{Name: "Tsugumi Ohba", Role: "Original Creator"}, StaffCredit{Name: "Hiro Mashima", Role: "Story & Art"})
+	if got := m.Author(); got != "Hiro Mashima" {
+		t.Errorf("Author() = %q, want Story & Art first", got)
+	}
+	if got := (Media{Staff: []StaffCredit{{Name: "A", Role: "Illustration"}}}).Author(); got != "" {
+		t.Errorf("an illustrator isn't the author, got %q", got)
+	}
+}

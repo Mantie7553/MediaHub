@@ -115,6 +115,7 @@ type MangaMetadata struct {
 	TotalChapters *int     `json:"total_chapters"`
 	Genres        []string `json:"genres"`
 	Status        *string  `json:"status"`
+	Author        *string  `json:"author"`
 }
 
 type MangaChapter struct {

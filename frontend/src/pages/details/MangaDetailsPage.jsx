@@ -154,6 +154,7 @@ export default function MangaDetailsPage() {
                 title={manga.title}
                 badges={manga.metadata.status && <StatusPill label={manga.metadata.status} tone={mangaBadge(manga.metadata.status)?.replace("badge-", "")}/>}
                 meta={[
+                    manga.metadata.author && `by ${manga.metadata.author}`,
                     manga.metadata.total_chapters && `${manga.metadata.total_chapters} chapters`,
                     chapters.length > 0 && `${chapters.length} downloaded`,
                 ]}

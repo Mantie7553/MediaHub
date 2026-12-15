@@ -344,9 +344,9 @@ func (h *Handler) GetSpecific(w http.ResponseWriter, r *http.Request) {
 		var meta MangaMetadata
 		var chapters []MangaChapter
 		err := h.db.QueryRow(
-			`SELECT total_chapters, genres, status FROM manga_metadata WHERE media_item_id = $1`,
+			`SELECT total_chapters, genres, status, author FROM manga_metadata WHERE media_item_id = $1`,
 			item.ID,
-		).Scan(&meta.TotalChapters, pq.Array(&meta.Genres), &meta.Status)
+		).Scan(&meta.TotalChapters, pq.Array(&meta.Genres), &meta.Status, &meta.Author)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			utils.Error(w, http.StatusInternalServerError, "internal server error")
 			return

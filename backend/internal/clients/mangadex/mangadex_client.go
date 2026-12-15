@@ -134,6 +134,8 @@ func (c *MangaDexClient) Search(query string) ([]Manga, error) {
 	params.Set("limit", "20")
 	params.Add("includes[]", "cover_art")
 	params.Add("includes[]", "tag")
+	// the writer, for the manga's author
+	params.Add("includes[]", "author")
 
 	req, err := http.NewRequest("GET", c.config.BaseURL+"/manga?"+params.Encode(), nil)
 	if err != nil {
@@ -206,7 +208,7 @@ Params:
   - id: MangaDex's ID for the manga entry
 */
 func (c *MangaDexClient) GetByID(id string) (*Manga, error) {
-	req, err := http.NewRequest("GET", c.config.BaseURL+"/manga/"+id+"?includes[]=tag", nil)
+	req, err := http.NewRequest("GET", c.config.BaseURL+"/manga/"+id+"?includes[]=tag&includes[]=author", nil)
 
 	if err != nil {
 		return nil, err

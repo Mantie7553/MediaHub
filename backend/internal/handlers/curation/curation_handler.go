@@ -57,7 +57,7 @@ var metaFields = map[string]struct {
 	// regular shows keep their details in anime_metadata too
 	"tv":          {"anime_metadata", []string{locks.Genres, locks.Studio, locks.Status}},
 	"movie":       {"movie_metadata", []string{locks.Genres, locks.Director, locks.RuntimeMins}},
-	"manga":       {"manga_metadata", []string{locks.Genres, locks.Status, locks.TotalChapters}},
+	"manga":       {"manga_metadata", []string{locks.Genres, locks.Author, locks.Status, locks.TotalChapters}},
 	"light_novel": {"light_novel_metadata", []string{locks.Genres, locks.Author, locks.TotalVolumes}},
 	"music_track": {"music_metadata", []string{locks.Genres, locks.Artist, locks.TrackNumber}},
 }

@@ -1,6 +1,7 @@
 package arr
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -258,5 +259,16 @@ func TestLookupMovies(t *testing.T) {
 	}
 	if got, err := c.LookupMovies("nothing"); err != nil || len(got) != 0 {
 		t.Errorf("no match = %+v, %v", got, err)
+	}
+}
+
+func TestSeriesAndMovieDetailsDecode(t *testing.T) {
+	var s SonarrSeries
+	if err := json.Unmarshal([]byte(`{"id":1,"title":"Show","network":"HBO"}`), &s); err != nil || s.Network != "HBO" {
+		t.Errorf("series network = %q, %v", s.Network, err)
+	}
+	var m RadarrMovie
+	if err := json.Unmarshal([]byte(`{"id":2,"title":"Film","runtime":118}`), &m); err != nil || m.Runtime != 118 {
+		t.Errorf("movie runtime = %d, %v", m.Runtime, err)
 	}
 }

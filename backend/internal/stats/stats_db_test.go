@@ -3,6 +3,7 @@ package stats
 import (
 	"database/sql"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,7 +60,7 @@ func TestStatsOnPostgres(t *testing.T) {
 
 	// a show with two episodes, both watched by user 1, an hour of it this month
 	show := must(`INSERT INTO media_items (type, title) VALUES ('anime', 'stats-test Show') RETURNING id`)
-	exec(`INSERT INTO anime_metadata (media_item_id, studio, genres) VALUES ($1, 'Bones', ARRAY['Action', 'Drama'])`, show)
+	exec(`INSERT INTO anime_metadata (media_item_id, studio, genres) VALUES ($1, 'Bones', ARRAY['Action', 'Drama', 'Sci-Fi', 'Anime', 'action'])`, show)
 	ep1 := must(`INSERT INTO episodes (media_item_id, season_number, episode_number) VALUES ($1, 1, 1) RETURNING id`, show)
 	ep2 := must(`INSERT INTO episodes (media_item_id, season_number, episode_number) VALUES ($1, 1, 2) RETURNING id`, show)
 	exec(`INSERT INTO user_anime_progress (user_id, episode_id, watched, watched_at) VALUES ($1, $2, true, NOW()), ($1, $3, true, NOW())`, u1, ep1, ep2)
@@ -68,7 +69,7 @@ func TestStatsOnPostgres(t *testing.T) {
 
 	// an anime film, watched long ago, which belongs with anime only for users who say so
 	film := must(`INSERT INTO media_items (type, title, is_anime) VALUES ('movie', 'stats-test Film', true) RETURNING id`)
-	exec(`INSERT INTO movie_metadata (media_item_id, director, genres) VALUES ($1, 'Shinkai', ARRAY['action'])`, film)
+	exec(`INSERT INTO movie_metadata (media_item_id, director, genres) VALUES ($1, 'Shinkai', ARRAY['action', 'Science Fiction'])`, film)
 	exec(`INSERT INTO user_movie_progress (user_id, media_item_id, position_secs, duration_secs, updated_at) VALUES ($1, $2, 600, 6000, '2020-05-01')`, u1, film)
 	exec(`INSERT INTO user_media_status (user_id, media_item_id, status, rating, updated_at) VALUES ($1, $2, 'current', 7, '2020-05-01')`, u1, film)
 
@@ -137,6 +138,24 @@ func TestStatsOnPostgres(t *testing.T) {
 	}
 	if action == nil || action.Titles != 2 || action.Completed != 1 || action.AvgRating == nil || *action.AvgRating != 8 {
 		t.Errorf("action genre = %+v, want 2 titles, 1 completed, average 8", action)
+	}
+	// the sources' names for the same genre are one, and "Anime" says the type, not a genre
+	byName := map[string]GenreStat{}
+	for _, g := range all.Genres {
+		byName[strings.ToLower(g.Genre)] = g
+	}
+	if g := byName["sci-fi"]; g.Titles != 2 || g.Genre != "Sci-Fi" {
+		t.Errorf("Sci-Fi = %+v, want the show's Sci-Fi and the film's Science Fiction as one", g)
+	}
+	if _, ok := byName["science fiction"]; ok {
+		t.Error("Science Fiction should count as Sci-Fi")
+	}
+	if _, ok := byName["anime"]; ok {
+		t.Error("Anime isn't a genre")
+	}
+	// the show has Action twice, in two cases: it's still one title with one hour
+	if g := byName["action"]; g.Secs != 3600 {
+		t.Errorf("action time = %v, want the show's hour counted once", g.Secs)
 	}
 	if len(all.People) != 0 {
 		t.Error("people aren't grouped across types")

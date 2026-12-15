@@ -1,6 +1,10 @@
 package mangadex
 
-import "strconv"
+import (
+	"slices"
+	"strconv"
+	"strings"
+)
 
 type Manga struct {
 	ID            string           `json:"id"`
@@ -19,6 +23,18 @@ func (m Manga) Genres() []string {
 	return genres
 }
 
+// Author: who wrote the manga, the first credited writer ("" when the request didn't include
+// authors, or MangaDex has none), joined with any others as "A, B"
+func (m Manga) Author() string {
+	var names []string
+	for _, r := range m.Relationships {
+		if r.Type == "author" && r.Attributes.Name != "" && !slices.Contains(names, r.Attributes.Name) {
+			names = append(names, r.Attributes.Name)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
 // TotalChapters: the last chapter's number, 0 when MangaDex doesn't know it
 func (m Manga) TotalChapters() int {
 	n, _ := strconv.Atoi(m.Attributes.LastChapter)
@@ -31,6 +47,8 @@ type MangaAttributes struct {
 	Tags        []Tag             `json:"tags"`
 	LastChapter string            `json:"lastChapter"`
 	Description map[string]string `json:"description"`
+	// the manga's ids on other sites: "al" is AniList's
+	Links map[string]string `json:"links"`
 }
 
 type Title struct {
@@ -45,7 +63,10 @@ type MangaRelations struct {
 }
 
 type RelationAttributes struct {
+	// a cover_art relationship's image
 	FileName string `json:"fileName"`
+	// an author or artist relationship's name, when the request asked to include them
+	Name string `json:"name"`
 }
 
 type Tag struct {

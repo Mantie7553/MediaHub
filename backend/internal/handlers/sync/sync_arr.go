@@ -218,13 +218,14 @@ func (h *Handler) syncSeries(s arr.SonarrSeries, maps arr.AnimeMaps) error {
 			h.enrichSeries(s.Title, mediaItemID, anilistID)
 		}
 	} else {
-		// no AniList match: Sonarr's genres
+		// no AniList match: Sonarr's genres, and its network where a studio would be
 		if _, err := h.db.Exec(
-			`INSERT INTO anime_metadata (media_item_id, genres)
-			VALUES ($1, $2)
+			`INSERT INTO anime_metadata (media_item_id, genres, studio)
+			VALUES ($1, $2, $3)
 			ON CONFLICT (media_item_id) DO UPDATE SET
-			`+locks.KeepMeta(locks.Genres, "anime_metadata", "genres", "EXCLUDED.genres"),
-			mediaItemID, pq.Array(s.Genres),
+			`+locks.KeepMeta(locks.Genres, "anime_metadata", "genres", "EXCLUDED.genres")+`,
+			`+locks.KeepMeta(locks.Studio, "anime_metadata", "studio", "COALESCE(anime_metadata.studio, EXCLUDED.studio)"),
+			mediaItemID, pq.Array(s.Genres), utils.NullString(s.Network),
 		); err != nil {
 			logger.Error("failed to update or insert anime metadata for %s: %s", s.Title, err.Error())
 		}
@@ -578,19 +579,24 @@ func (h *Handler) syncMovie(m arr.RadarrMovie, maps arr.AnimeMaps) error {
 	enrich := m.TmdbID > 0 && mapped && needsEnrichment(syncedAt, time.Now())
 	// Radarr's genres are the baseline; AniList's replace them below, and a movie enriched
 	// recently keeps the ones it has
+	// Radarr's length fills a movie that has none; one an admin set or TMDB gave stays
+	runtime := utils.NullInt(&m.Runtime)
 	if !mapped || enrich {
 		if _, err := h.db.Exec(
-			`INSERT INTO movie_metadata (media_item_id, genres)
-			VALUES ($1, $2)
+			`INSERT INTO movie_metadata (media_item_id, genres, runtime_mins)
+			VALUES ($1, $2, $3)
 			ON CONFLICT (media_item_id) DO UPDATE SET
-			`+locks.KeepMeta(locks.Genres, "movie_metadata", "genres", "EXCLUDED.genres"),
-			mediaItemID, pq.Array(m.Genres),
+			`+locks.KeepMeta(locks.Genres, "movie_metadata", "genres", "EXCLUDED.genres")+`,
+			`+locks.KeepMeta(locks.RuntimeMins, "movie_metadata", "runtime_mins", "COALESCE(movie_metadata.runtime_mins, EXCLUDED.runtime_mins)"),
+			mediaItemID, pq.Array(m.Genres), runtime,
 		); err != nil {
 			logger.Error("failed to update or insert movie metadata for %s: %s", m.Title, err.Error())
 		}
 	} else if _, err := h.db.Exec(
-		`INSERT INTO movie_metadata (media_item_id, genres) VALUES ($1, $2) ON CONFLICT (media_item_id) DO NOTHING`,
-		mediaItemID, pq.Array(m.Genres),
+		`INSERT INTO movie_metadata (media_item_id, genres, runtime_mins) VALUES ($1, $2, $3)
+		ON CONFLICT (media_item_id) DO UPDATE SET
+		`+locks.KeepMeta(locks.RuntimeMins, "movie_metadata", "runtime_mins", "COALESCE(movie_metadata.runtime_mins, EXCLUDED.runtime_mins)"),
+		mediaItemID, pq.Array(m.Genres), runtime,
 	); err != nil {
 		logger.Error("failed to insert movie metadata for %s: %s", m.Title, err.Error())
 	}

@@ -1,6 +1,7 @@
 package mangadex
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 )
@@ -21,5 +22,24 @@ func TestMangaTotalChapters(t *testing.T) {
 		if got := m.TotalChapters(); got != want {
 			t.Errorf("TotalChapters() with lastChapter %q = %d, want %d", last, got, want)
 		}
+	}
+}
+
+func TestMangaAuthor(t *testing.T) {
+	var m Manga
+	body := `{"id":"x","relationships":[
+		{"type":"cover_art","attributes":{"fileName":"c.jpg"}},
+		{"type":"author","attributes":{"name":"Inoue Takehiko"}},
+		{"type":"artist","attributes":{"name":"Inoue Takehiko"}},
+		{"type":"author","attributes":{"name":"Yoshikawa Eiji"}},
+		{"type":"author","attributes":{"name":"Inoue Takehiko"}}]}`
+	if err := json.Unmarshal([]byte(body), &m); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Author(); got != "Inoue Takehiko, Yoshikawa Eiji" {
+		t.Errorf("Author() = %q", got)
+	}
+	if got := (Manga{}).Author(); got != "" {
+		t.Errorf("no authors included should be empty, got %q", got)
 	}
 }

@@ -3,6 +3,7 @@ package sync
 import (
 	"database/sql"
 	"github.com/Mantie7553/MediaHub/backend/internal/introscan"
+	"github.com/Mantie7553/MediaHub/backend/internal/metafill"
 
 	"github.com/Mantie7553/MediaHub/backend/internal/clients/anilist"
 	"github.com/Mantie7553/MediaHub/backend/internal/clients/arr"
@@ -22,6 +23,8 @@ type Handler struct {
 	arrived func(mediaItemID string, added int)
 	// finds TV intros once a series' episodes are in, nil for none
 	intros *introscan.Scanner
+	// fills in details titles are missing after a full sync, nil for none
+	fill *metafill.Filler
 }
 
 /*
@@ -30,6 +33,13 @@ Purpose:	queue intro scans after syncs: a series' after its webhook sync, and ev
 needing one after a full sync
 */
 func (h *Handler) UseIntroScanner(s *introscan.Scanner) { h.intros = s }
+
+/*
+Function:	UseMetadataFill
+Purpose:	fill in what titles are missing (genres, studios, directors, authors) as the last step of
+a full sync, and from the admin's button
+*/
+func (h *Handler) UseMetadataFill(f *metafill.Filler) { h.fill = f }
 
 func NewHandler(db *sql.DB) *Handler {
 	return &Handler{
