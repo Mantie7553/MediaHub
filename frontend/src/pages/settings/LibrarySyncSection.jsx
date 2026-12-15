@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import api from "../../services/api";
 import Format from "../../utils/format";
 import { errorMessage } from "../../utils/errors";
-import { BookOpen, BookText, Clapperboard, Music, RefreshCw, Tv } from "lucide-react";
+import { BookOpen, BookText, Clapperboard, Music, RefreshCw, Tags, Tv } from "lucide-react";
 import { Panel } from "../../components/DataTable";
 import StatusPill from "../../components/StatusPill";
 
@@ -12,6 +12,8 @@ const SOURCE_LABELS = {
     "manga": "Manga",
     "light-novels": "Light Novels",
     "music": "Music",
+    // genres, studios, directors and authors the sources above left out
+    "metadata": "Missing details",
 };
 
 const SOURCE_ICONS = {
@@ -20,6 +22,7 @@ const SOURCE_ICONS = {
     "manga": BookOpen,
     "light-novels": BookText,
     "music": Music,
+    "metadata": Tags,
 };
 
 const POLL_MS = 3000;

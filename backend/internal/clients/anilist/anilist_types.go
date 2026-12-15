@@ -1,5 +1,10 @@
 package anilist
 
+import (
+	"slices"
+	"strings"
+)
+
 // Media is the public, domain-shaped representation of an Anilist entry.
 // JSON tags use snake_case to stay consistent with the rest of the API surface.
 // Format-specific fields (Episodes, Chapters, Volumes) are nil when not applicable.
@@ -17,6 +22,38 @@ type Media struct {
 	Genres      []string   `json:"genres"`
 	Studios     []string   `json:"studios"`
 	StartDate   FuzzyDate  `json:"start_date"`
+	// people credited and their roles, only from GetByID
+	Staff []StaffCredit `json:"staff,omitempty"`
+}
+
+// StaffCredit is a person credited on an entry and what they did ("Story & Art", "Illustration")
+type StaffCredit struct {
+	Name string `json:"name"`
+	Role string `json:"role"`
+}
+
+// writerRoles are the credits that make someone the author, best first. Roles can carry a note
+// ("Story (vol 1-3)"), so they're matched by how they start
+var writerRoles = []string{"Story & Art", "Original Creator", "Original Story", "Story"}
+
+/*
+Function:	Author
+Purpose:	who wrote the book: everyone with the best writer credit there is, as "A, B", or "" for
+none (illustrators and translators aren't authors)
+*/
+func (m Media) Author() string {
+	for _, role := range writerRoles {
+		var names []string
+		for _, c := range m.Staff {
+			if strings.HasPrefix(c.Role, role) && c.Name != "" && !slices.Contains(names, c.Name) {
+				names = append(names, c.Name)
+			}
+		}
+		if len(names) > 0 {
+			return strings.Join(names, ", ")
+		}
+	}
+	return ""
 }
 
 // LibraryStatus: the status in the library's words (airing, finished, upcoming), "" for anything else
@@ -77,6 +114,16 @@ type wireMedia struct {
 		} `json:"nodes"`
 	} `json:"studios"`
 	StartDate FuzzyDate `json:"startDate"`
+	Staff     struct {
+		Edges []struct {
+			Role string `json:"role"`
+			Node struct {
+				Name struct {
+					Full string `json:"full"`
+				} `json:"name"`
+			} `json:"node"`
+		} `json:"edges"`
+	} `json:"staff"`
 }
 
 /*
@@ -89,6 +136,10 @@ func (w wireMedia) toDomain() Media {
 	studios := make([]string, 0, len(w.Studios.Nodes))
 	for _, s := range w.Studios.Nodes {
 		studios = append(studios, s.Name)
+	}
+	var staff []StaffCredit
+	for _, e := range w.Staff.Edges {
+		staff = append(staff, StaffCredit{Name: e.Node.Name.Full, Role: e.Role})
 	}
 	return Media{
 		ID:          w.ID,
@@ -104,5 +155,6 @@ func (w wireMedia) toDomain() Media {
 		Genres:      w.Genres,
 		Studios:     studios,
 		StartDate:   w.StartDate,
+		Staff:       staff,
 	}
 }

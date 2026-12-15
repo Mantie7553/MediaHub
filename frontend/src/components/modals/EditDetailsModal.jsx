@@ -24,6 +24,7 @@ const typeFields = {
         { key: "runtime_mins", label: "Runtime (minutes)", number: true },
     ],
     manga: [
+        { key: "author", label: "Author" },
         { key: "status", label: "Status", options: ["ongoing", "completed", "hiatus"] },
         { key: "total_chapters", label: "Total chapters", number: true },
     ],

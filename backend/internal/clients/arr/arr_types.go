@@ -42,7 +42,9 @@ type SonarrSeries struct {
 	Overview   string   `json:"overview"`
 	Genres     []string `json:"genres"`
 	Year       int      `json:"year"`
-	Images     []struct {
+	// the channel or service it airs on, which stands where an anime's studio does
+	Network string `json:"network"`
+	Images  []struct {
 		CoverType string `json:"coverType"`
 		RemoteURL string `json:"remoteUrl"`
 	} `json:"images"`
@@ -68,6 +70,8 @@ type RadarrMovie struct {
 	Overview        string   `json:"overview"`
 	Genres          []string `json:"genres"`
 	Year            int      `json:"year"`
+	// its length in minutes, 0 when not known
+	Runtime int `json:"runtime"`
 	// the language the movie was made in, from TMDB
 	OriginalLanguage struct {
 		Name string `json:"name"`

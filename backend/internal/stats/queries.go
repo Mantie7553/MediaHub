@@ -78,16 +78,22 @@ const perTitleCTE = `per_title AS (
 	FROM ev GROUP BY media_item_id
 )`
 
-// genresCTE is each title's genres, one row each, from whichever metadata table it has
+// genresCTE is each title's genres, one row each, from whichever metadata table it has, under
+// one name per genre: genre_aliases turns the names sources differ on into the same genre
+// ("Science Fiction" is Sci-Fi), splits pairs ("Action & Adventure") and drops ones that only
+// say what the title is ("Anime"). A title is counted once per genre, whatever the case
 const genresCTE = `genres AS (
-	SELECT media_item_id, TRIM(g) AS genre FROM (
-		SELECT media_item_id, unnest(genres) AS g FROM anime_metadata
-		UNION ALL SELECT media_item_id, unnest(genres) FROM movie_metadata
-		UNION ALL SELECT media_item_id, unnest(genres) FROM music_metadata
-		UNION ALL SELECT media_item_id, unnest(genres) FROM manga_metadata
-		UNION ALL SELECT media_item_id, unnest(genres) FROM light_novel_metadata
-	) g
-	WHERE TRIM(g) <> ''
+	SELECT DISTINCT ON (raw.media_item_id, LOWER(c.genre)) raw.media_item_id, c.genre FROM (
+		SELECT media_item_id, TRIM(unnest(genres)) AS g FROM anime_metadata
+		UNION ALL SELECT media_item_id, TRIM(unnest(genres)) FROM movie_metadata
+		UNION ALL SELECT media_item_id, TRIM(unnest(genres)) FROM music_metadata
+		UNION ALL SELECT media_item_id, TRIM(unnest(genres)) FROM manga_metadata
+		UNION ALL SELECT media_item_id, TRIM(unnest(genres)) FROM light_novel_metadata
+	) raw
+	LEFT JOIN genre_aliases ga ON ga.alias = LOWER(raw.g)
+	CROSS JOIN LATERAL unnest(COALESCE(ga.canonical, ARRAY[raw.g])) AS c(genre)
+	WHERE raw.g <> ''
+	ORDER BY raw.media_item_id, LOWER(c.genre), c.genre
 )`
 
 // peopleCTE is who made each title: the studio of a series, a film's director, a light novel's

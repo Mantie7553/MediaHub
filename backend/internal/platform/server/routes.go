@@ -31,6 +31,7 @@ import (
 	"github.com/Mantie7553/MediaHub/backend/internal/handlers/users"
 	"github.com/Mantie7553/MediaHub/backend/internal/handlers/webhooks"
 	"github.com/Mantie7553/MediaHub/backend/internal/introscan"
+	"github.com/Mantie7553/MediaHub/backend/internal/metafill"
 	"github.com/Mantie7553/MediaHub/backend/internal/platform/archive"
 	"github.com/Mantie7553/MediaHub/backend/internal/platform/auth"
 	"github.com/Mantie7553/MediaHub/backend/internal/platform/logger"
@@ -139,6 +140,7 @@ func (s *Server) routes() {
 	s.sync = syncHandler
 	s.intros = introscan.New(s.db)
 	syncHandler.UseIntroScanner(s.intros)
+	syncHandler.UseMetadataFill(metafill.New(s.db, metafill.DefaultSources()))
 	webhooksHandler := webhooks.NewHandler(s.db, syncHandler)
 	usersHandler := users.NewHandler(s.db)
 	insightsHandler := insights.NewHandler(s.db)
@@ -378,6 +380,10 @@ func (s *Server) routes() {
 			// Sync Handler endpoints
 			r.Post("/admin/sync", syncHandler.StartSync)
 			r.Get("/admin/sync", syncHandler.GetSyncStatus)
+			// the details stats group by: what's missing, and filling it in from the sources
+			r.Get("/admin/metadata/coverage", syncHandler.GetMetadataCoverage)
+			r.Get("/admin/metadata/fill", syncHandler.GetMetadataFill)
+			r.Post("/admin/metadata/fill", syncHandler.StartMetadataFill)
 			r.Post("/admin/sync/sonarr", syncHandler.SyncSonar)
 			r.Post("/admin/sync/radarr", syncHandler.SyncRadarr)
 			r.Post("/admin/sync/manga", syncHandler.SyncManga)

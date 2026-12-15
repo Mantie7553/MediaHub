@@ -47,7 +47,8 @@ type runner struct {
 /*
 Function:	sources
 Purpose:	every library source in the order a full sync runs them. Sonarr/Radarr first so their
-items exist before anything else, the folder scans after
+items exist before anything else, the folder scans after, and the details the sources left out
+last, once every title is in
 */
 func (h *Handler) sources() []struct {
 	name string
@@ -75,6 +76,16 @@ func (h *Handler) sources() []struct {
 				return fmt.Sprintf("%d covers saved, %d couldn't be downloaded", saved, failed), err
 			}
 			return fmt.Sprintf("%d covers saved", saved), err
+		}},
+		{"metadata", func() (string, error) {
+			if h.fill == nil {
+				return "off", nil
+			}
+			filled, ran, err := h.fill.Run()
+			if !ran {
+				return "already being filled", nil
+			}
+			return fmt.Sprintf("%d titles filled in", filled), err
 		}},
 	}
 }
