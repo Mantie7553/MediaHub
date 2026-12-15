@@ -9,8 +9,9 @@ import { niceMax, tooltipAlign } from "./chartScale"
  * @param {any} summary a short note on the right of the title, like the latest value
  * @param {string} color the columns' background class
  * @param {function} formatValue turns a value into text
+ * @param {string} unit what each column is, for screen readers: "days", "weeks", "scores"
  */
-export default function ColumnChart({ title, data, summary, color = "bg-primary", formatValue = v => v.toLocaleString() }) {
+export default function ColumnChart({ title, data, summary, color = "bg-primary", formatValue = v => v.toLocaleString(), unit = "days" }) {
     const [active, setActive] = useState(null)
     const top = niceMax(Math.max(0, ...data.map(d => d.value)))
     const ticks = top % 2 === 0 ? [top, top / 2, 0] : [top, 0]
@@ -50,7 +51,7 @@ export default function ColumnChart({ title, data, summary, color = "bg-primary"
                 {/* one layer over the columns finds the nearest one for the pointer, and steps
                     through them with the arrow keys */}
                 <div className="absolute inset-0 rounded-sm focus-visible:outline-2 focus-visible:outline-primary/60" tabIndex={0}
-                    role="img" aria-label={`${title}, ${data.length} days`}
+                    role="img" aria-label={`${title}, ${data.length} ${unit}`}
                     onFocus={() => setActive(a => a ?? data.length - 1)} onBlur={() => setActive(null)}
                     onKeyDown={e => {
                         if (e.key === "ArrowLeft") setActive(a => Math.max(0, (a ?? data.length) - 1))

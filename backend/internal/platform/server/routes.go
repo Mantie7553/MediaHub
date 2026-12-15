@@ -25,6 +25,7 @@ import (
 	"github.com/Mantie7553/MediaHub/backend/internal/handlers/notifications"
 	"github.com/Mantie7553/MediaHub/backend/internal/handlers/requests"
 	"github.com/Mantie7553/MediaHub/backend/internal/handlers/search"
+	statshandler "github.com/Mantie7553/MediaHub/backend/internal/handlers/stats"
 	"github.com/Mantie7553/MediaHub/backend/internal/handlers/stream"
 	"github.com/Mantie7553/MediaHub/backend/internal/handlers/sync"
 	"github.com/Mantie7553/MediaHub/backend/internal/handlers/users"
@@ -143,6 +144,7 @@ func (s *Server) routes() {
 	insightsHandler := insights.NewHandler(s.db)
 	s.insights = insightsHandler
 	notificationsHandler := notifications.NewHandler(s.db)
+	statsHandler := statshandler.NewHandler(s.db)
 	s.notes = notificationsHandler
 
 	s.router.Use(secureHeaders)
@@ -228,6 +230,8 @@ func (s *Server) routes() {
 			r.Post("/auth/logout-all", authHandler.LogoutAll)
 			r.Get("/me/preferences", usersHandler.GetPreferences)
 			r.Put("/me/preferences", usersHandler.UpdatePreferences)
+			r.Get("/me/stats", statsHandler.Get)
+			r.Post("/me/time", statsHandler.RecordTime)
 
 			// Media streaming endpoints, these mint the media tokens for the byte routes
 			r.Get("/stream/media/{type}/{id}", streamHandler.StreamMedia)

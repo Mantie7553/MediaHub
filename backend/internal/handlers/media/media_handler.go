@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Mantie7553/MediaHub/backend/internal/activity"
 	"github.com/Mantie7553/MediaHub/backend/internal/clients/mangadex"
 	"github.com/Mantie7553/MediaHub/backend/internal/covers"
 	"github.com/Mantie7553/MediaHub/backend/internal/mangafiles"
@@ -1038,15 +1038,12 @@ Params:
   - secs: the seconds the player says were watched since its last save
 */
 func watchedSeconds(secs float64) float64 {
-	if math.IsNaN(secs) || secs <= 0 {
-		return 0
-	}
-	return math.Min(secs, maxWatchedPerSave)
+	return activity.Counted(secs, maxWatchedPerSave)
 }
 
 /*
 Function:	recordWatching
-Purpose:	add time watched to the title's total for today, for Insights, and mark the user active
+Purpose:	add time watched to the title's total for today, for Insights and personal stats, and mark the user active
 Params:
   - userID: the user watching
   - titleQuery: SQL selecting the media_item_id of what's watched, from its id as $2
@@ -1055,17 +1052,7 @@ Params:
 */
 func (h *Handler) recordWatching(userID, titleQuery, id string, watched float64) error {
 	auth.MarkActiveToday(h.db, userID)
-	secs := watchedSeconds(watched)
-	if secs == 0 {
-		return nil
-	}
-	_, err := h.db.Exec(
-		`INSERT INTO watch_time (user_id, media_item_id, day, seconds)
-		SELECT $1, media_item_id, CURRENT_DATE, $3 FROM (`+titleQuery+`) title
-		ON CONFLICT (user_id, media_item_id, day) DO UPDATE SET seconds = watch_time.seconds + EXCLUDED.seconds`,
-		userID, id, secs,
-	)
-	return err
+	return activity.Add(h.db, activity.Watch, userID, titleQuery, id, watchedSeconds(watched))
 }
 
 func (h *Handler) MarkChapterRead(w http.ResponseWriter, r *http.Request) {

@@ -7,6 +7,8 @@ import { useLocation } from "react-router-dom"
 import { readStored, writeStored } from "../../utils/storage"
 import { keyForFocused } from "../../utils/keys"
 import { trackListening } from "../../utils/playCount"
+import { listenFlush, listenStep } from "../../utils/activityTime"
+import { sendTime } from "../../services/timeService"
 import Format from "../../utils/format"
 import { AudioSeekBar, TransportControls, VolumeControl } from "../../components/player/AudioControls"
 import NowPlayingSheet from "../../components/player/NowPlayingSheet"
@@ -74,6 +76,8 @@ export default function AudioPlayer() {
     const loadedRef = useRef(null)
     // how long the current track has been listened to, for counting plays
     const listeningRef = useRef(null)
+    // seconds listened not yet sent for the user's stats
+    const listenTimeRef = useRef(null)
 
     const baseURL = import.meta.env.VITE_API_URL
 
@@ -225,6 +229,9 @@ export default function AudioPlayer() {
     useEffect(() => {
         function saveNow() {
             if (audioRef.current?.currentSrc) useAudioStore.getState().save(audioRef.current.currentTime, { keepalive: true })
+            const { state, send } = listenFlush(listenTimeRef.current)
+            listenTimeRef.current = state
+            if (send) sendTime("listen", send.trackId, send.secs, true)
         }
         function onHidden() {
             if (document.visibilityState === "hidden") saveNow()
@@ -353,6 +360,10 @@ export default function AudioPlayer() {
             const listening = trackListening(listeningRef.current, trackId, audio.currentTime, audio.duration || 0)
             listeningRef.current = listening.state
             if (listening.counted) api.post(`/music/${trackId}/plays`).catch(() => {})
+
+            const { state, send } = listenStep(listenTimeRef.current, trackId, audio.currentTime)
+            listenTimeRef.current = state
+            if (send) sendTime("listen", send.trackId, send.secs)
         }
 
         if (Math.abs(audio.currentTime - lastSavedRef.current) >= SAVE_EVERY_SECS) {

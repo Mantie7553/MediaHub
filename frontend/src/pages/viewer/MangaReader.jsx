@@ -9,10 +9,13 @@ import api from "../../services/api";
 import { exitViewer, switchViewer } from "../../utils/navigation";
 import ReaderToolbar from "../../components/ReaderToolbar";
 import useDocumentTitle from "../../hooks/useDocumentTitle";
+import useReadingTime from "../../hooks/useReadingTime";
 
 export default function MangaReader() {
     const { id, chapterId } = useParams();
     const { item, loading, error, notFound, refetch } = useMediaItem(id);
+    // counted across chapters, the reader stays open between them
+    useReadingTime(id);
 
     if (loading) return <ReaderSkeleton variant="page" />
     if (notFound) return <NotFound title="Manga not found" hint="This manga isn't in the library any more." />
