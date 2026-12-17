@@ -86,6 +86,8 @@ func TestMergeOnPostgres(t *testing.T) {
 	mustExec(`INSERT INTO download_requests (requested_by, media_item_id, status) VALUES ($1, $2, 'complete'), ($1, $3, 'complete')`, u1, old, keep)
 	r2 := must(`INSERT INTO download_requests (requested_by, media_item_id, status) VALUES ($1, $2, 'complete') RETURNING id`, u2, old)
 	mustExec(`INSERT INTO download_jobs (request_id, media_item_id, destination_path, source_url) VALUES ($1, $2, '/d', 'radarr')`, r2, old)
+	mustExec(`INSERT INTO notifications (user_id, kind, title, link, dedupe_key) VALUES ($1, 'title_ready', 'ready', $2, $3)`,
+		u2, "/movies/"+old, "title:"+old)
 
 	groups, err := Find(db, map[int]int{21519: 372058})
 	if err != nil {
@@ -153,6 +155,11 @@ func TestMergeOnPostgres(t *testing.T) {
 	scanOne(&leftover, `SELECT title_override FROM download_requests WHERE requested_by = $1 AND media_item_id IS NULL`, u1)
 	if leftover.String != "Kimi no Na wa." {
 		t.Errorf("request left behind = %v", leftover)
+	}
+	var link string
+	scanOne(&link, `SELECT link FROM notifications WHERE user_id = $1`, u2)
+	if link != "/movies/"+keep {
+		t.Errorf("notification link = %q, want the kept title's", link)
 	}
 	var file, director, extID, desc string
 	var anime bool

@@ -230,6 +230,9 @@ func moveTitle(tx *sql.Tx, from Title, to string) error {
 
 		{"download requests", `UPDATE download_requests r SET media_item_id = $2 WHERE r.media_item_id = $1
 			AND NOT EXISTS (SELECT 1 FROM download_requests o WHERE o.media_item_id = $2 AND o.requested_by = r.requested_by)`},
+		// notifications open the kept title's page instead of one that's gone
+		{"notification links", `UPDATE notifications SET link = replace(link, $1::text, $2::text)
+			WHERE link LIKE '%' || $1::text || '%'`},
 		{"download jobs", `UPDATE download_jobs SET media_item_id = $2 WHERE media_item_id = $1`},
 		{"watch time", `INSERT INTO watch_time (user_id, media_item_id, day, seconds)
 			SELECT user_id, $2, day, seconds FROM watch_time WHERE media_item_id = $1
@@ -253,6 +256,15 @@ func moveTitle(tx *sql.Tx, from Title, to string) error {
 	}
 	if err := moveCollectionItems(tx, from, to); err != nil {
 		return fmt.Errorf("collections: %w", err)
+	}
+	// a request left behind (its user asked for the kept title too) keeps the name it was for:
+	// a request with no title and no name breaks its check once the title is gone
+	if _, err := tx.Exec(
+		`UPDATE download_requests r SET title_override = COALESCE(r.title_override, mi.title)
+		FROM media_items mi WHERE mi.id = $1 AND r.media_item_id = $1`,
+		from.ID,
+	); err != nil {
+		return fmt.Errorf("download requests left behind: %w", err)
 	}
 	_, err := tx.Exec(`DELETE FROM media_items WHERE id = $1`, from.ID)
 	return err
