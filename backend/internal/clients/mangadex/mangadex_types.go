@@ -12,6 +12,18 @@ type Manga struct {
 	Relationships []MangaRelations `json:"relationships"`
 }
 
+// LibraryStatus: the manga's status in the library's words (ongoing, completed, hiatus), "" for
+// anything else. A cancelled series has stopped coming out, so it's completed
+func (m Manga) LibraryStatus() string {
+	switch m.Attributes.Status {
+	case "ongoing", "completed", "hiatus":
+		return m.Attributes.Status
+	case "cancelled":
+		return "completed"
+	}
+	return ""
+}
+
 // Genres: the names of the manga's genre tags (MangaDex also tags themes and formats)
 func (m Manga) Genres() []string {
 	var genres []string

@@ -91,6 +91,7 @@ type LightNovelMetadata struct {
 	Author       *string  `json:"author"`
 	TotalVolumes *int     `json:"total_volumes"`
 	Genres       []string `json:"genres"`
+	Status       *string  `json:"status"`
 }
 
 type LightNovelVolume struct {

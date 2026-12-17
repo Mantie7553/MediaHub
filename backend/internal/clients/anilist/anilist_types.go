@@ -69,6 +69,20 @@ func (m Media) LibraryStatus() string {
 	return ""
 }
 
+// BookStatus: a book's (manga or light novel) status in the library's words (ongoing, completed,
+// hiatus), "" for one not out yet. A cancelled series has stopped coming out, so it's completed
+func (m Media) BookStatus() string {
+	switch m.Status {
+	case "RELEASING":
+		return "ongoing"
+	case "FINISHED", "CANCELLED":
+		return "completed"
+	case "HIATUS":
+		return "hiatus"
+	}
+	return ""
+}
+
 // Title carries Anilist's three localised title variants. Any may be empty.
 // Field names already match Anilist's JSON keys, so the same struct serves both
 // inbound decoding and outbound encoding.

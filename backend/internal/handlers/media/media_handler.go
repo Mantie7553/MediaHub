@@ -143,7 +143,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				logger.Warn("failed to fetch mangadex metadata for %s: %v", req.ExternalID, err)
 			} else {
-				status = manga.Attributes.Status
+				status = manga.LibraryStatus()
 				genres = manga.Genres()
 				totalChapters = manga.TotalChapters()
 			}
@@ -388,9 +388,9 @@ func (h *Handler) GetSpecific(w http.ResponseWriter, r *http.Request) {
 		var volumes []LightNovelVolume
 
 		err := h.db.QueryRow(
-			`SELECT author, total_volumes, genres FROM light_novel_metadata WHERE media_item_id = $1`,
+			`SELECT author, total_volumes, genres, status FROM light_novel_metadata WHERE media_item_id = $1`,
 			item.ID,
-		).Scan(&meta.Author, &meta.TotalVolumes, pq.Array(&meta.Genres))
+		).Scan(&meta.Author, &meta.TotalVolumes, pq.Array(&meta.Genres), &meta.Status)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			utils.Error(w, http.StatusInternalServerError, "internal server error")
 			return

@@ -141,16 +141,18 @@ func (h *Handler) matchManga(folder string) (mediaItemID, title string, err erro
 		}
 	}
 
-	// MangaDex fills what a manga is missing; what it has, and what an admin set, stays
+	// MangaDex fills what a manga is missing; what it has, and what an admin set, stays. The
+	// status is MangaDex's latest, since a series that finished decides whether catching up on it
+	// completes it
 	if _, err := h.db.Exec(
 		`INSERT INTO manga_metadata (media_item_id, total_chapters, genres, status, author)
 		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (media_item_id) DO UPDATE SET
 		`+locks.KeepMeta(locks.TotalChapters, "manga_metadata", "total_chapters", "COALESCE(manga_metadata.total_chapters, EXCLUDED.total_chapters)")+`,
 		`+locks.KeepMeta(locks.Genres, "manga_metadata", "genres", "COALESCE(NULLIF(manga_metadata.genres, '{}'), EXCLUDED.genres)")+`,
-		`+locks.KeepMeta(locks.Status, "manga_metadata", "status", "COALESCE(manga_metadata.status, EXCLUDED.status)")+`,
+		`+locks.KeepMeta(locks.Status, "manga_metadata", "status", "COALESCE(EXCLUDED.status, manga_metadata.status)")+`,
 		`+locks.KeepMeta(locks.Author, "manga_metadata", "author", "COALESCE(manga_metadata.author, EXCLUDED.author)"),
-		mediaItemID, utils.NullInt(&totalChapters), pq.Array(manga.Genres()), utils.NullString(manga.Attributes.Status),
+		mediaItemID, utils.NullInt(&totalChapters), pq.Array(manga.Genres()), utils.NullString(manga.LibraryStatus()),
 		utils.NullString(manga.Author()),
 	); err != nil {
 		logger.Error("failed to insert manga metadata for %s: %s", title, err.Error())
@@ -382,18 +384,22 @@ func (h *Handler) saveLightNovel(folder, mediaItemID string, lightNovel *anilist
 	}
 
 	// AniList's volume count is the series' length, which the progress counts go up to;
-	// running series have none, which keeps the one there
+	// running series have none, which keeps the one there. Its status says whether the series
+	// is still coming out
 	if _, err := h.db.Exec(
-		`INSERT INTO light_novel_metadata (media_item_id, genres, total_volumes, author)
-		VALUES ($1, $2, $3, $4)
+		`INSERT INTO light_novel_metadata (media_item_id, genres, total_volumes, author, status)
+		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (media_item_id) DO UPDATE SET
 		`+locks.KeepMeta(locks.TotalVolumes, "light_novel_metadata", "total_volumes",
 			"COALESCE(EXCLUDED.total_volumes, light_novel_metadata.total_volumes)")+`,
 		`+locks.KeepMeta(locks.Genres, "light_novel_metadata", "genres",
 			"COALESCE(NULLIF(light_novel_metadata.genres, '{}'), EXCLUDED.genres)")+`,
 		`+locks.KeepMeta(locks.Author, "light_novel_metadata", "author",
-			"COALESCE(light_novel_metadata.author, EXCLUDED.author)"),
+			"COALESCE(light_novel_metadata.author, EXCLUDED.author)")+`,
+		`+locks.KeepMeta(locks.Status, "light_novel_metadata", "status",
+			"COALESCE(EXCLUDED.status, light_novel_metadata.status)"),
 		mediaItemID, pq.Array(lightNovel.Genres), lightNovel.Volumes, utils.NullString(lightNovel.Author()),
+		utils.NullString(lightNovel.BookStatus()),
 	); err != nil {
 		return "", fmt.Errorf("failed to insert or update metadata for %s: %w", folder, err)
 	}

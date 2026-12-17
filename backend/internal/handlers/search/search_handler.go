@@ -303,7 +303,7 @@ func (h *Handler) Save(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			logger.Warn("failed to fetch mangadex metadata for %s: %v", req.ExternalID, err)
 		} else {
-			status = manga.Attributes.Status
+			status = manga.LibraryStatus()
 			genres = manga.Genres()
 			totalChapters = manga.TotalChapters()
 		}

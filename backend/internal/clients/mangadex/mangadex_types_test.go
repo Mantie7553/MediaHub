@@ -43,3 +43,13 @@ func TestMangaAuthor(t *testing.T) {
 		t.Errorf("no authors included should be empty, got %q", got)
 	}
 }
+
+func TestMangaLibraryStatus(t *testing.T) {
+	for status, want := range map[string]string{
+		"ongoing": "ongoing", "completed": "completed", "hiatus": "hiatus", "cancelled": "completed", "": "",
+	} {
+		if got := (Manga{Attributes: MangaAttributes{Status: status}}).LibraryStatus(); got != want {
+			t.Errorf("LibraryStatus() for %q = %q, want %q", status, got, want)
+		}
+	}
+}
