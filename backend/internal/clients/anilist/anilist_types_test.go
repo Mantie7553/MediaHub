@@ -12,6 +12,17 @@ func TestLibraryStatus(t *testing.T) {
 	}
 }
 
+func TestBookStatus(t *testing.T) {
+	for status, want := range map[string]string{
+		"RELEASING": "ongoing", "FINISHED": "completed", "CANCELLED": "completed", "HIATUS": "hiatus",
+		"NOT_YET_RELEASED": "", "": "",
+	} {
+		if got := (Media{Status: status}).BookStatus(); got != want {
+			t.Errorf("BookStatus() for %s = %q, want %q", status, got, want)
+		}
+	}
+}
+
 func TestMediaAuthor(t *testing.T) {
 	m := Media{Staff: []StaffCredit{
 		{Name: "Ilya Kuvshinov", Role: "Illustration"},

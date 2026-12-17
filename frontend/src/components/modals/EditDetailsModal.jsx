@@ -30,6 +30,7 @@ const typeFields = {
     ],
     light_novel: [
         { key: "author", label: "Author" },
+        { key: "status", label: "Status", options: ["ongoing", "completed", "hiatus"] },
         { key: "total_volumes", label: "Total volumes", number: true },
     ],
     music_track: [

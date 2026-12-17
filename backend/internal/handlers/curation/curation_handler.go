@@ -58,15 +58,16 @@ var metaFields = map[string]struct {
 	"tv":          {"anime_metadata", []string{locks.Genres, locks.Studio, locks.Status}},
 	"movie":       {"movie_metadata", []string{locks.Genres, locks.Director, locks.RuntimeMins}},
 	"manga":       {"manga_metadata", []string{locks.Genres, locks.Author, locks.Status, locks.TotalChapters}},
-	"light_novel": {"light_novel_metadata", []string{locks.Genres, locks.Author, locks.TotalVolumes}},
+	"light_novel": {"light_novel_metadata", []string{locks.Genres, locks.Author, locks.Status, locks.TotalVolumes}},
 	"music_track": {"music_metadata", []string{locks.Genres, locks.Artist, locks.TrackNumber}},
 }
 
 // the statuses each type's column (an enum) takes
 var statuses = map[string][]string{
-	"anime": {"airing", "finished", "upcoming"},
-	"tv":    {"airing", "finished", "upcoming"},
-	"manga": {"ongoing", "completed", "hiatus"},
+	"anime":       {"airing", "finished", "upcoming"},
+	"tv":          {"airing", "finished", "upcoming"},
+	"manga":       {"ongoing", "completed", "hiatus"},
+	"light_novel": {"ongoing", "completed", "hiatus"},
 }
 
 // a column to set and its new value

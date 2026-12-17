@@ -96,6 +96,9 @@ type Parts struct {
 	Files int
 	// Source is how many the title has according to its metadata, 0 when unknown
 	Source int
+	// Finished is whether the title has finished coming out: a series still airing or
+	// publishing, or one whose status isn't known, isn't
+	Finished bool
 }
 
 // Total is how many parts the title has: the source's count, or the files when there are more
@@ -109,24 +112,27 @@ func (p Parts) CountHolds(count int) bool {
 }
 
 // partsQuery counts a user's done parts, the files and the source's total ($1 user, $2 title),
-// "" for types without parts
+// and says whether the title has finished coming out; "" for types without parts
 func partsQuery(mediaType string) string {
 	switch mediaType {
 	case "anime", "tv":
 		// Sonarr lists every episode, downloaded or not, so its rows are the source's count
-		return `SELECT COUNT(*) FILTER (WHERE p.watched), COUNT(*), COUNT(*)
+		return `SELECT COUNT(*) FILTER (WHERE p.watched), COUNT(*), COUNT(*),
+			COALESCE((SELECT status = 'finished' FROM anime_metadata WHERE media_item_id = $2), false)
 			FROM episodes e
 			LEFT JOIN user_anime_progress p ON p.episode_id = e.id AND p.user_id = $1
 			WHERE e.media_item_id = $2`
 	case "manga":
 		return `SELECT COUNT(*) FILTER (WHERE p.completed), COUNT(*),
-			COALESCE((SELECT total_chapters FROM manga_metadata WHERE media_item_id = $2), 0)
+			COALESCE((SELECT total_chapters FROM manga_metadata WHERE media_item_id = $2), 0),
+			COALESCE((SELECT status = 'completed' FROM manga_metadata WHERE media_item_id = $2), false)
 			FROM manga_chapters c
 			LEFT JOIN manga_progress p ON p.chapter_id = c.id AND p.user_id = $1
 			WHERE c.media_item_id = $2`
 	case "light_novel":
 		return `SELECT COUNT(*) FILTER (WHERE p.completed), COUNT(*),
-			COALESCE((SELECT total_volumes FROM light_novel_metadata WHERE media_item_id = $2), 0)
+			COALESCE((SELECT total_volumes FROM light_novel_metadata WHERE media_item_id = $2), 0),
+			COALESCE((SELECT status = 'completed' FROM light_novel_metadata WHERE media_item_id = $2), false)
 			FROM light_novel_volumes v
 			LEFT JOIN light_novel_progress p ON p.volume_id = v.id AND p.user_id = $1
 			WHERE v.media_item_id = $2`
@@ -141,15 +147,15 @@ func partsOf(q Querier, mediaType, userID, mediaItemID string) (Parts, error) {
 	if query == "" {
 		return p, nil
 	}
-	err := q.QueryRow(query, userID, mediaItemID).Scan(&p.Done, &p.Files, &p.Source)
+	err := q.QueryRow(query, userID, mediaItemID).Scan(&p.Done, &p.Files, &p.Source, &p.Finished)
 	return p, err
 }
 
 /*
 Function:	SyncStatus
 Purpose:	Work out a user's list status for a title from how many of its parts they have done (or
-the count they gave, while it holds) against how many it has, and save it when it changes. The
-rating is never touched
+the count they gave, while it holds) against how many it has, and whether it has finished coming
+out, and save it when it changes. The rating is never touched
 Params:
   - q: the database or a transaction
   - userID: the user
@@ -196,7 +202,7 @@ func SyncStatus(q Querier, userID, mediaItemID string) error {
 		done = max(done, int(count.Int64))
 	}
 
-	status, change := nextStatus(done, parts.Total(), current)
+	status, change := nextStatus(done, parts.Total(), parts.Finished, current)
 	if !change {
 		return nil
 	}
@@ -240,22 +246,27 @@ const (
 
 /*
 Function:	nextStatus
-Purpose:	The list status a title's progress calls for: everything done is completed, some done is
-current, and nothing done takes a title the user was on (current or completed) back to planned.
-Nothing done otherwise leaves the entry alone, and never adds one
+Purpose:	The list status a title's progress calls for: everything done of a finished title is
+completed, everything done of one still coming out is current (a completed the user picked
+stays), some done is current, and nothing done takes a title the user was on (current or
+completed) back to planned. Nothing done otherwise leaves the entry alone, and never adds one
 Params:
   - done: the parts the user has done
   - total: the parts the title has
+  - finished: whether the title has finished coming out
   - current: the user's status now, nil when the title isn't on their list
 
 Returns: the status, and whether it differs from the current one
 */
-func nextStatus(done, total int, current *string) (string, bool) {
+func nextStatus(done, total int, finished bool, current *string) (string, bool) {
 	var want string
 	switch {
 	case total == 0:
 		return "", false
-	case done >= total:
+	case done >= total && finished:
+		want = "completed"
+	case done >= total && current != nil && *current == "completed":
+		// caught up on one still coming out: the user said it's completed, which stands
 		want = "completed"
 	case done > 0:
 		want = "current"
