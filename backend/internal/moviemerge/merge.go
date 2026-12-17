@@ -183,6 +183,9 @@ func moveMovie(tx *sql.Tx, from, to string) error {
 		{"download requests", `UPDATE download_requests r SET media_item_id = $2 WHERE r.media_item_id = $1
 			AND NOT EXISTS (SELECT 1 FROM download_requests o WHERE o.media_item_id = $2 AND o.requested_by = r.requested_by)`},
 		{"download jobs", `UPDATE download_jobs SET media_item_id = $2 WHERE media_item_id = $1`},
+		// notifications open the kept title's page instead of one that's gone
+		{"notification links", `UPDATE notifications SET link = replace(link, $1::text, $2::text)
+			WHERE link LIKE '%' || $1::text || '%'`},
 		{"Radarr link", `UPDATE radarr_items SET media_item_id = $2 WHERE media_item_id = $1
 			AND NOT EXISTS (SELECT 1 FROM radarr_items WHERE media_item_id = $2)`},
 		// the kept title takes the file and details it lacks

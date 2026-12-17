@@ -129,38 +129,93 @@ func (h *Handler) aniskipSegments(episodeID, filePath string, length float64) ([
 		return nil, err
 	}
 
-	var cachedPath string
-	var cachedJSON []byte
-	var fetchedAt time.Time
-	err = h.db.QueryRow(
-		`SELECT file_path, segments, fetched_at FROM skip_times WHERE episode_id = $1 AND source = 'aniskip'`,
-		episodeID,
-	).Scan(&cachedPath, &cachedJSON, &fetchedAt)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	cached, fresh, err := cachedSkipTimes(h.db, episodeID, filePath, time.Now())
+	if err != nil {
 		return nil, err
 	}
-	if err == nil && cachedPath == filePath {
-		var cached []aniskip.Segment
-		if json.Unmarshal(cachedJSON, &cached) == nil && (len(cached) > 0 || time.Since(fetchedAt) < skipRecheck) {
-			return cached, nil
-		}
+	if fresh {
+		return cached, nil
 	}
 
 	segments, err := h.aniskip.SkipTimes(malID, episode, length)
 	if err != nil {
 		return nil, err
 	}
-	encoded, err := json.Marshal(segments)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := h.db.Exec(
-		`INSERT INTO skip_times (episode_id, file_path, segments, fetched_at, source) VALUES ($1, $2, $3, NOW(), 'aniskip')
-		ON CONFLICT (episode_id) DO UPDATE SET
-		file_path = EXCLUDED.file_path, segments = EXCLUDED.segments, fetched_at = EXCLUDED.fetched_at, source = 'aniskip'`,
-		episodeID, filePath, encoded,
-	); err != nil {
+	if err := saveAniSkipTimes(h.db, episodeID, filePath, segments); err != nil {
 		logger.Warn("could not save skip times for episode %s: %v", episodeID, err)
 	}
 	return segments, nil
+}
+
+/*
+Function:	cachedSkipTimes
+Purpose:	the skip times saved for an episode's file, and whether they're fresh enough not to ask
+AniSkip. AniSkip's times stay fresh; its "none" for skipRecheck. An intro the scan found
+counts as AniSkip's "none" for as long: nil is returned, so the player uses the scan's intro
+Params:
+  - db: the database
+  - episodeID: the episode
+  - filePath: its file now
+  - now: the time now
+*/
+func cachedSkipTimes(db *sql.DB, episodeID, filePath string, now time.Time) ([]aniskip.Segment, bool, error) {
+	var cachedPath, source string
+	var cachedJSON []byte
+	var fetchedAt time.Time
+	err := db.QueryRow(
+		`SELECT file_path, segments, fetched_at, source FROM skip_times WHERE episode_id = $1`,
+		episodeID,
+	).Scan(&cachedPath, &cachedJSON, &fetchedAt, &source)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil || cachedPath != filePath {
+		return nil, false, err
+	}
+	var cached []aniskip.Segment
+	if json.Unmarshal(cachedJSON, &cached) != nil {
+		return nil, false, nil
+	}
+	recent := now.Sub(fetchedAt) < skipRecheck
+	if source == introscan.Source {
+		return nil, len(cached) > 0 && recent, nil
+	}
+	return cached, len(cached) > 0 || recent, nil
+}
+
+/*
+Function:	saveAniSkipTimes
+Purpose:	save AniSkip's times for an episode's file. AniSkip having none never replaces an intro
+the scan found for the same file: that row is only marked asked, so AniSkip isn't asked again
+before skipRecheck
+Params:
+  - db: the database
+  - episodeID: the episode
+  - filePath: its file now
+  - segments: AniSkip's times, none for nothing found
+*/
+func saveAniSkipTimes(db *sql.DB, episodeID, filePath string, segments []aniskip.Segment) error {
+	if segments == nil {
+		segments = []aniskip.Segment{}
+	}
+	encoded, err := json.Marshal(segments)
+	if err != nil {
+		return err
+	}
+	res, err := db.Exec(
+		`INSERT INTO skip_times (episode_id, file_path, segments, fetched_at, source) VALUES ($1, $2, $3, NOW(), 'aniskip')
+		ON CONFLICT (episode_id) DO UPDATE SET
+		file_path = EXCLUDED.file_path, segments = EXCLUDED.segments, fetched_at = EXCLUDED.fetched_at, source = 'aniskip'
+		WHERE NOT (skip_times.source = $4 AND skip_times.file_path = EXCLUDED.file_path
+			AND EXCLUDED.segments = '[]'::jsonb AND skip_times.segments NOT IN ('[]'::jsonb, 'null'::jsonb))`,
+		episodeID, filePath, encoded, introscan.Source,
+	)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	_, err = db.Exec(`UPDATE skip_times SET fetched_at = NOW() WHERE episode_id = $1`, episodeID)
+	return err
 }

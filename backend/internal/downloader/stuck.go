@@ -222,7 +222,7 @@ func (c *stuckChecker) notifyStuck(s arrSource, arrID int, g stuckGroup, key str
 	title, link := g.release, "/downloads"
 	var mediaItemID, mediaType, name string
 	err := c.db.QueryRow(
-		`SELECT mi.id, mi.media_type, mi.title FROM `+s.table+` x
+		`SELECT mi.id, mi.type::text, mi.title FROM `+s.table+` x
 		JOIN media_items mi ON mi.id = x.media_item_id
 		WHERE x.`+s.column+` = $1 LIMIT 1`, arrID,
 	).Scan(&mediaItemID, &mediaType, &name)
