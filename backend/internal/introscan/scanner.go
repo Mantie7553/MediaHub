@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"sync"
 	"time"
 
@@ -14,6 +15,15 @@ import (
 
 // Source is what skip_times rows the scan writes are marked with
 const Source = "fingerprint"
+
+// ScanVersion is what the scan finds, kept with its rows: 1 found intros, 2 credits as well.
+// An episode scanned by an older version is scanned again
+const ScanVersion = 2
+
+// an episode needs no scan: it has times for its current file, from somewhere else or from
+// this version of the scan
+var scannedSQL = `EXISTS (SELECT 1 FROM skip_times st WHERE st.episode_id = e.id AND st.file_path = e.file_path
+	AND (st.source <> '` + Source + `' OR st.scan_version >= ` + strconv.Itoa(ScanVersion) + `))`
 
 // the episodes a scan looks at: regular shows' and the anime seasons AniSkip can't cover (no
 // MyAnimeList id for the season), with a file
@@ -27,9 +37,11 @@ type Status struct {
 	Running   bool `json:"running"`
 	// titles waiting to be scanned, the one being scanned included
 	Queued int `json:"queued"`
-	// since the server started: seasons scanned and episodes an intro was found in
+	// since the server started: seasons scanned, and the episodes an intro and credits were
+	// found in
 	Seasons  int        `json:"seasons"`
 	Found    int        `json:"found"`
+	Credits  int        `json:"credits"`
 	LastDone *time.Time `json:"last_done,omitempty"`
 }
 
@@ -37,7 +49,7 @@ type Status struct {
 type Scanner struct {
 	db *sql.DB
 	// fingerprints a file: Fingerprint, or a stand-in in tests
-	fingerprint func(ctx context.Context, path string) ([]uint32, error)
+	fingerprint func(ctx context.Context, path string) (Prints, error)
 
 	mu      sync.Mutex
 	queued  map[string]bool
@@ -83,12 +95,13 @@ func (s *Scanner) loop(ctx context.Context) {
 				continue
 			}
 		}
-		seasons, found := s.scanTitle(ctx, id)
+		seasons, found, credits := s.scanTitle(ctx, id)
 		now := time.Now()
 		s.mu.Lock()
 		delete(s.queued, id)
 		s.status.Seasons += seasons
 		s.status.Found += found
+		s.status.Credits += credits
 		s.status.LastDone = &now
 		s.status.Running = len(s.order) > 0
 		s.status.Queued = len(s.queued)
@@ -146,8 +159,7 @@ func (s *Scanner) QueueAll() (int, error) {
 	}
 	rows, err := s.db.Query(
 		`SELECT DISTINCT e.media_item_id FROM episodes e JOIN media_items mi ON mi.id = e.media_item_id
-		WHERE ` + scope + ` AND NOT EXISTS (
-			SELECT 1 FROM skip_times st WHERE st.episode_id = e.id AND st.file_path = e.file_path)`,
+		WHERE ` + scope + ` AND NOT ` + scannedSQL,
 	)
 	if err != nil {
 		return 0, err
@@ -193,14 +205,13 @@ type episode struct {
 
 /*
 Function:	scanTitle
-Purpose:	find the intros of a title's seasons that have an episode not scanned for its current
-file. A season needs two episodes with files. Returns the seasons scanned and the episodes an
-intro was found in
+Purpose:	find the intros and credits of a title's seasons that have an episode not scanned for
+its current file. A season needs two episodes with files. Returns the seasons scanned and the
+episodes an intro and credits were found in
 */
-func (s *Scanner) scanTitle(ctx context.Context, mediaItemID string) (int, int) {
+func (s *Scanner) scanTitle(ctx context.Context, mediaItemID string) (int, int, int) {
 	rows, err := s.db.Query(
-		`SELECT e.id, e.file_path, e.season_number,
-			EXISTS (SELECT 1 FROM skip_times st WHERE st.episode_id = e.id AND st.file_path = e.file_path)
+		`SELECT e.id, e.file_path, e.season_number, `+scannedSQL+`
 		FROM episodes e JOIN media_items mi ON mi.id = e.media_item_id
 		WHERE e.media_item_id = $1 AND `+scope+`
 		ORDER BY e.season_number, e.episode_number`,
@@ -208,7 +219,7 @@ func (s *Scanner) scanTitle(ctx context.Context, mediaItemID string) (int, int) 
 	)
 	if err != nil {
 		logger.Warn("listing the episodes of %s to find intros: %v", mediaItemID, err)
-		return 0, 0
+		return 0, 0, 0
 	}
 	bySeason := map[int][]episode{}
 	var seasons []int
@@ -217,7 +228,7 @@ func (s *Scanner) scanTitle(ctx context.Context, mediaItemID string) (int, int) 
 		if err := rows.Scan(&e.id, &e.path, &e.season, &e.done); err != nil {
 			rows.Close()
 			logger.Warn("reading the episodes of %s: %v", mediaItemID, err)
-			return 0, 0
+			return 0, 0, 0
 		}
 		if _, ok := bySeason[e.season]; !ok {
 			seasons = append(seasons, e.season)
@@ -226,7 +237,7 @@ func (s *Scanner) scanTitle(ctx context.Context, mediaItemID string) (int, int) 
 	}
 	rows.Close()
 
-	scanned, found := 0, 0
+	scanned, found, credits := 0, 0, 0
 	for _, season := range seasons {
 		eps := bySeason[season]
 		if allDone(eps) {
@@ -241,12 +252,14 @@ func (s *Scanner) scanTitle(ctx context.Context, mediaItemID string) (int, int) 
 			continue
 		}
 		if ctx.Err() != nil {
-			return scanned, found
+			return scanned, found, credits
 		}
-		found += s.scanSeason(ctx, eps)
+		f, c := s.scanSeason(ctx, eps)
+		found += f
+		credits += c
 		scanned++
 	}
-	return scanned, found
+	return scanned, found, credits
 }
 
 func allDone(eps []episode) bool {
@@ -260,57 +273,69 @@ func allDone(eps []episode) bool {
 
 /*
 Function:	scanSeason
-Purpose:	fingerprint a season's episodes, find their intros and save them, an empty list for an
-episode with none so it isn't scanned again until its file changes. An episode that couldn't be
-read is saved nothing and tried again on the next scan. Returns the episodes with an intro
+Purpose:	fingerprint a season's episodes, find their intros and credits and save them, an empty
+list for an episode with neither so it isn't scanned again until its file changes. An episode
+that couldn't be read is saved nothing and tried again on the next scan. Returns the episodes
+with an intro and those with credits
 */
-func (s *Scanner) scanSeason(ctx context.Context, eps []episode) int {
-	fps := make([][]uint32, len(eps))
+func (s *Scanner) scanSeason(ctx context.Context, eps []episode) (int, int) {
+	prints := make([]Prints, len(eps))
+	starts := make([][]uint32, len(eps))
+	ends := make([][]uint32, len(eps))
+	read := make([]bool, len(eps))
 	for i, e := range eps {
-		fp, err := s.fingerprint(ctx, e.path)
+		p, err := s.fingerprint(ctx, e.path)
 		if err != nil {
 			logger.Warn("fingerprinting %s: %v", e.path, err)
 			continue
 		}
-		fps[i] = fp
+		prints[i], starts[i], ends[i], read[i] = p, p.Start, p.End, true
 	}
-	found := 0
-	for i, r := range Season(fps) {
-		if fps[i] == nil {
+	intros, endings := Season(starts), SeasonCredits(ends)
+	found, credits := 0, 0
+	for i := range eps {
+		if !read[i] {
 			continue
 		}
 		segments := []aniskip.Segment{}
-		if r != nil {
+		if r := intros[i]; r != nil {
 			segments = append(segments, aniskip.Segment{Type: "op", Start: r.Start, End: r.End})
 			found++
+		}
+		if r := endings[i]; r != nil {
+			offset := prints[i].EndOffset
+			segments = append(segments, aniskip.Segment{Type: "ed", Start: offset + r.Start, End: offset + r.End})
+			credits++
 		}
 		if err := s.save(eps[i], segments); err != nil {
 			logger.Warn("saving the intro of episode %s: %v", eps[i].id, err)
 		}
 	}
-	return found
+	return found, credits
 }
 
-// save an episode's intro for its file. AniSkip's times, when it has some, are never replaced
+// save an episode's times for its file. AniSkip's times, when it has some, are never replaced
 func (s *Scanner) save(e episode, segments []aniskip.Segment) error {
 	encoded, err := json.Marshal(segments)
 	if err != nil {
 		return err
 	}
 	_, err = s.db.Exec(
-		`INSERT INTO skip_times (episode_id, file_path, segments, fetched_at, source) VALUES ($1, $2, $3, NOW(), $4)
+		`INSERT INTO skip_times (episode_id, file_path, segments, fetched_at, source, scan_version)
+		VALUES ($1, $2, $3, NOW(), $4, $5)
 		ON CONFLICT (episode_id) DO UPDATE SET
-		file_path = EXCLUDED.file_path, segments = EXCLUDED.segments, fetched_at = EXCLUDED.fetched_at, source = EXCLUDED.source
+		file_path = EXCLUDED.file_path, segments = EXCLUDED.segments, fetched_at = EXCLUDED.fetched_at,
+		source = EXCLUDED.source, scan_version = EXCLUDED.scan_version
 		WHERE skip_times.source = $4 OR skip_times.file_path <> EXCLUDED.file_path`,
-		e.id, e.path, encoded, Source,
+		e.id, e.path, encoded, Source, ScanVersion,
 	)
 	return err
 }
 
 /*
 Function:	Saved
-Purpose:	the intro the scan found for an episode's current file, nil when it wasn't scanned
-for it or found none
+Purpose:	the intro and credits the scan found for an episode's current file, nil when it
+wasn't scanned for it or found neither
 Params:
   - db: the database
   - episodeID: the episode

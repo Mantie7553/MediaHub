@@ -631,6 +631,24 @@ func fileExists(path string) bool {
 }
 
 /*
+Function:	imageBurnFilter
+Purpose:	the filter graph drawing a picture subtitle (PGS, VobSub) over the video, then the
+encoder's filter. The subtitle is scaled to the video's size, which the probe gave. Only a
+manifest saved before the size was kept falls back to scale2ref, deprecated since ffmpeg 7
+Params:
+  - manifest: the source's video size and the subtitle to burn in
+  - filter: the encoder's filter, after the overlay
+*/
+func imageBurnFilter(manifest streamManifest, filter string) string {
+	overlay := "overlay=eof_action=pass," + filter + "[out]"
+	if manifest.Width > 0 && manifest.Height > 0 {
+		return fmt.Sprintf("[0:%d]scale=%d:%d[sub];[0:v:0][sub]%s",
+			manifest.BurnIndex, manifest.Width, manifest.Height, overlay)
+	}
+	return fmt.Sprintf("[0:%d][0:v:0]scale2ref[sub][video];[video][sub]%s", manifest.BurnIndex, overlay)
+}
+
+/*
 Function:	transcodeArgs
 Purpose:	ffmpeg arguments for an HLS transcode of the chosen video and audio tracks from a segment
 onwards. Timestamps stay those of the whole video, so segments from different runs
@@ -662,9 +680,7 @@ func transcodeArgs(dir string, manifest streamManifest, startSeg int) []string {
 	case burning && burn.Image:
 		// the subtitle is scaled to the video first, DVD subtitles are often a smaller canvas.
 		// The overlay runs on the CPU before any upload to the GPU
-		args = append(args, "-filter_complex", fmt.Sprintf(
-			"[0:%d][0:v:0]scale2ref[sub][video];[video][sub]overlay=eof_action=pass,%s[out]",
-			manifest.BurnIndex, filter), "-map", "[out]")
+		args = append(args, "-filter_complex", imageBurnFilter(manifest, filter), "-map", "[out]")
 	case burning:
 		args = append(args, "-map", "0:v:0", "-vf", textBurnFilter(manifest.Source, burn.SubIndex, startSeg*segmentSecs)+","+filter)
 	default:

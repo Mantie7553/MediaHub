@@ -1,8 +1,9 @@
 /*
-Package introscan finds the intros of TV episodes that have no chapters and no AniSkip times,
-the way Jellyfin's intro skipper does: an intro is the stretch of audio a season's episodes
-share near their start. Each episode's start is fingerprinted with Chromaprint (ffmpeg's
-chromaprint muxer), and neighbouring episodes are compared for their longest common run
+Package introscan finds the intros and credits of TV episodes that have no chapters and no
+AniSkip times, the way Jellyfin's intro skipper does: an intro is the stretch of audio a season's
+episodes share near their start, the credits the one they share near their end. Each episode's
+start and end are fingerprinted with Chromaprint (ffmpeg's chromaprint muxer), and neighbouring
+episodes are compared for their longest common run
 */
 package introscan
 
@@ -21,6 +22,9 @@ const (
 	// what counts as an intro, in seconds
 	minIntroSecs = 15.0
 	maxIntroSecs = 120.0
+	// what counts as the credits: a whole ending song, or a show's credits roll
+	minCreditsSecs = 15.0
+	maxCreditsSecs = 240.0
 	// the most offsets between two episodes tried, the likeliest first
 	maxShifts = 64
 )
@@ -111,6 +115,14 @@ func longestRun(a, b []uint32, shift int) (int, int, bool) {
 	return bestStart, bestEnd, found
 }
 
+// how long a shared run may be to count, in seconds
+type bounds struct{ min, max float64 }
+
+var (
+	introBounds   = bounds{minIntroSecs, maxIntroSecs}
+	creditsBounds = bounds{minCreditsSecs, maxCreditsSecs}
+)
+
 /*
 Function:	Compare
 Purpose:	the intro two episodes share: their longest common run between minIntroSecs and
@@ -119,6 +131,15 @@ Params:
   - a, b: the episodes' fingerprints
 */
 func Compare(a, b []uint32) (Range, Range, bool) {
+	return compareWithin(a, b, introBounds)
+}
+
+/*
+Function:	compareWithin
+Purpose:	the longest common run of two fingerprints whose length is within the bounds, where it
+is in each. False when they share none
+*/
+func compareWithin(a, b []uint32, within bounds) (Range, Range, bool) {
 	var ra, rb Range
 	found := false
 	for _, shift := range shifts(a, b) {
@@ -127,7 +148,7 @@ func Compare(a, b []uint32) (Range, Range, bool) {
 			continue
 		}
 		r := Range{float64(start) * pointSecs, float64(end+1) * pointSecs}
-		if r.Len() < minIntroSecs || r.Len() > maxIntroSecs {
+		if r.Len() < within.min || r.Len() > within.max {
 			continue
 		}
 		if !found || r.Len() > ra.Len() {
@@ -141,13 +162,29 @@ func Compare(a, b []uint32) (Range, Range, bool) {
 
 /*
 Function:	Season
-Purpose:	each episode's intro, from its fingerprint and its season's: every episode is compared
-with the next, and one that matched neither neighbour with the others (a few at most). An
-episode keeps the longest intro it was found to share. nil for an episode with none
+Purpose:	each episode's intro, from the fingerprint of its start and its season's. nil for an
+episode with none
 Params:
   - fps: the season's fingerprints in episode order; nil for an episode that couldn't be read
 */
-func Season(fps [][]uint32) []*Range {
+func Season(fps [][]uint32) []*Range { return season(fps, introBounds) }
+
+/*
+Function:	SeasonCredits
+Purpose:	each episode's credits, from the fingerprint of its end and its season's, in seconds
+from where that fingerprint starts. nil for an episode with none
+Params:
+  - fps: the season's end fingerprints in episode order; nil for one that couldn't be read
+*/
+func SeasonCredits(fps [][]uint32) []*Range { return season(fps, creditsBounds) }
+
+/*
+Function:	season
+Purpose:	the run each episode shares with its season: every episode is compared with the next,
+and one that matched neither neighbour with the others (a few at most). An episode keeps the
+longest run it was found to share. nil for an episode with none
+*/
+func season(fps [][]uint32, within bounds) []*Range {
 	out := make([]*Range, len(fps))
 	keep := func(i int, r Range) {
 		if out[i] == nil || r.Len() > out[i].Len() {
@@ -158,7 +195,7 @@ func Season(fps [][]uint32) []*Range {
 		if len(fps[i]) == 0 || len(fps[j]) == 0 {
 			return
 		}
-		if ri, rj, ok := Compare(fps[i], fps[j]); ok {
+		if ri, rj, ok := compareWithin(fps[i], fps[j], within); ok {
 			keep(i, ri)
 			keep(j, rj)
 		}

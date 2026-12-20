@@ -53,11 +53,13 @@ func TestScanOnPostgres(t *testing.T) {
 
 	r := rand.New(rand.NewSource(7))
 	intro := noise(r, secs(50))
-	fps := map[string][]uint32{}
+	credits := noise(r, secs(90))
+	fps := map[string]Prints{}
 	var eps []string
 	for n, cold := range []float64{0, 20, 45} {
 		path := fmt.Sprintf("/tv/introscan/s01e%02d.mkv", n+1)
-		fps[path] = fakeEpisode(r, intro, cold, 300)
+		// the end fingerprint starts 1200 s in; the credits are at its 100 s
+		fps[path] = Prints{Start: fakeEpisode(r, intro, cold, 300), End: fakeEpisode(r, credits, 100, 300), EndOffset: 1200}
 		eps = append(eps, id(`INSERT INTO episodes (media_item_id, season_number, episode_number, file_path)
 			VALUES ($1, 1, $2, $3) RETURNING id`, show, n+1, path))
 	}
@@ -70,11 +72,11 @@ func TestScanOnPostgres(t *testing.T) {
 
 	s := New(db)
 	s.started = true
-	s.fingerprint = func(_ context.Context, path string) ([]uint32, error) {
+	s.fingerprint = func(_ context.Context, path string) (Prints, error) {
 		if fp, ok := fps[path]; ok {
 			return fp, nil
 		}
-		return nil, fmt.Errorf("unexpected file %s", path)
+		return Prints{}, fmt.Errorf("unexpected file %s", path)
 	}
 
 	queued, err := s.QueueAll()
@@ -85,17 +87,18 @@ func TestScanOnPostgres(t *testing.T) {
 		t.Errorf("queued %v (%d): want the show only", s.queued, queued)
 	}
 
-	seasons, found := s.scanTitle(context.Background(), show)
-	if seasons != 1 || found != 3 {
-		t.Fatalf("scanned %d seasons, found %d intros; want 1 and 3", seasons, found)
+	seasons, found, credited := s.scanTitle(context.Background(), show)
+	if seasons != 1 || found != 3 || credited != 3 {
+		t.Fatalf("scanned %d seasons, found %d intros and %d credits; want 1, 3 and 3", seasons, found, credited)
 	}
 	for n, cold := range []float64{0, 20, 45} {
 		segs, err := Saved(db, eps[n], fmt.Sprintf("/tv/introscan/s01e%02d.mkv", n+1))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(segs) != 1 || segs[0].Type != "op" || !near(segs[0].Start, cold) || !near(segs[0].End, cold+50) {
-			t.Errorf("episode %d: %+v, want an op %v-%v", n+1, segs, cold, cold+50)
+		if len(segs) != 2 || segs[0].Type != "op" || !near(segs[0].Start, cold) || !near(segs[0].End, cold+50) ||
+			segs[1].Type != "ed" || !near(segs[1].Start, 1300) || !near(segs[1].End, 1390) {
+			t.Errorf("episode %d: %+v, want an op %v-%v and an ed 1300-1390", n+1, segs, cold, cold+50)
 		}
 	}
 	// a new file is scanned again; the old file's times aren't served for it
@@ -114,12 +117,21 @@ func TestScanOnPostgres(t *testing.T) {
 	}
 
 	// once scanned, nothing of the show is queued again
-	s.queued = map[string]bool{}
-	s.order = nil
-	if _, err := s.QueueAll(); err != nil {
-		t.Fatal(err)
+	requeued := func() bool {
+		t.Helper()
+		s.queued = map[string]bool{}
+		s.order = nil
+		if _, err := s.QueueAll(); err != nil {
+			t.Fatal(err)
+		}
+		return s.queued[show]
 	}
-	if s.queued[show] {
+	if requeued() {
 		t.Error("the scanned show was queued again")
+	}
+	// an episode an older scan looked at (intros only) is scanned again for its credits
+	exec(`UPDATE skip_times SET scan_version = 1 WHERE episode_id = $1`, eps[2])
+	if !requeued() {
+		t.Error("an episode scanned for intros only wasn't queued again")
 	}
 }

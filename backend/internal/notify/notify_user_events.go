@@ -169,11 +169,12 @@ func arrived(db *sql.DB, mediaItemID string, added int, tellFollowers bool) {
 Function:	TitleUpgraded
 Purpose:	tell the users still to watch a title that Sonarr / Radarr swapped its file for a better
 copy: the ones wishlisting it, watching it or planning to. Those who finished it aren't told.
-One unread notification a title, so a season of upgrades is one, refreshed by each
+One unread notification a title, refreshed by each later batch (the webhook gathers a season
+pack into one)
 Params:
   - db: the database
   - mediaItemID: the title
-  - what: which part was upgraded ("S01E05", "12 episodes"), "" for a movie
+  - what: which part was upgraded ("S01E05", "S01E01-E12", "12 episodes"), "" for a movie
   - quality: the new copy's quality ("Bluray-1080p"), "" when unknown
 */
 func TitleUpgraded(db *sql.DB, mediaItemID, what, quality string) {

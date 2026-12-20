@@ -270,7 +270,7 @@ func TestTranscodeEncoder(t *testing.T) {
 }
 
 func TestTranscodeArgsBurnIn(t *testing.T) {
-	manifest := streamManifest{Source: "in.mkv", AudioIndex: 1, BurnIndex: 4,
+	manifest := streamManifest{Source: "in.mkv", AudioIndex: 1, BurnIndex: 4, Width: 1920, Height: 1080,
 		Subtitles: []subtitleTrack{{Index: 3, SubIndex: 0}, {Index: 4, SubIndex: 1, Image: true}}}
 	for encoder, chain := range map[string]string{
 		"libx264": "overlay=eof_action=pass,format=yuv420p[out]",
@@ -280,7 +280,7 @@ func TestTranscodeArgsBurnIn(t *testing.T) {
 	} {
 		t.Setenv("TRANSCODE_ENCODER", encoder)
 		args := strings.Join(transcodeArgs("out", manifest, 0), " ")
-		for _, want := range []string{"-filter_complex [0:4][0:v:0]scale2ref[sub][video];[video][sub]" + chain, "-map [out]", "-map 0:1"} {
+		for _, want := range []string{"-filter_complex [0:4]scale=1920:1080[sub];[0:v:0][sub]" + chain, "-map [out]", "-map 0:1"} {
 			if !strings.Contains(args, want) {
 				t.Errorf("%s args missing %q: %s", encoder, want, args)
 			}
@@ -288,6 +288,15 @@ func TestTranscodeArgsBurnIn(t *testing.T) {
 		if strings.Contains(args, "-vf") || strings.Contains(args, "-map 0:v:0") {
 			t.Errorf("%s args use -vf with burn in: %s", encoder, args)
 		}
+	}
+}
+
+func TestImageBurnFilterWithoutSize(t *testing.T) {
+	// a manifest saved before the video's size was kept still burns in
+	got := imageBurnFilter(streamManifest{BurnIndex: 4}, "format=yuv420p")
+	want := "[0:4][0:v:0]scale2ref[sub][video];[video][sub]overlay=eof_action=pass,format=yuv420p[out]"
+	if got != want {
+		t.Errorf("imageBurnFilter = %q, want %q", got, want)
 	}
 }
 

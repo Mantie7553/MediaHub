@@ -28,7 +28,7 @@ type Handler struct {
 	syncer Syncer
 	// runs a sync; in the background, so Sonarr / Radarr aren't kept waiting on AniList
 	run func(func())
-	// tells users about an upgrade, once its sync is done
+	// takes an upgrade once its sync is done: gathered for a while per series, then told
 	upgraded func(u upgrade)
 }
 
@@ -38,14 +38,20 @@ type upgrade struct {
 	table, column string
 	// the series or movie id in Sonarr / Radarr
 	arrID int
-	// which part was upgraded, "" for a movie
-	what    string
+	// which episodes were upgraded, none for a movie
+	episodes []episodeNumber
+	// the new copy's quality, "" when unknown or the episodes gathered differ
 	quality string
+}
+
+// an episode's place in its series
+type episodeNumber struct {
+	season, episode int
 }
 
 func NewHandler(db *sql.DB, syncer Syncer) *Handler {
 	h := &Handler{db: db, syncer: syncer, run: func(f func()) { go f() }}
-	h.upgraded = h.notifyUpgraded
+	h.upgraded = newUpgradeBatcher(upgradeQuiet, upgradeMaxWait, h.notifyUpgraded).add
 	return h
 }
 
@@ -107,7 +113,7 @@ func (h *Handler) SonarrWebhook(w http.ResponseWriter, r *http.Request) {
 	case syncItem:
 		var up *upgrade
 		if isUpgrade(payload.EventType, payload.IsUpgrade) {
-			up = &upgrade{"sonarr_items", "sonarr_series_id", seriesID, episodeSummary(payload.Episodes), payload.EpisodeFile.Quality}
+			up = &upgrade{"sonarr_items", "sonarr_series_id", seriesID, episodeNumbers(payload.Episodes), payload.EpisodeFile.Quality}
 		}
 		h.run(func() {
 			if err := h.syncer.SyncSeriesByID(seriesID); err != nil {
@@ -172,7 +178,7 @@ func (h *Handler) RadarrWebhook(w http.ResponseWriter, r *http.Request) {
 	case syncItem:
 		var up *upgrade
 		if isUpgrade(payload.EventType, payload.IsUpgrade) {
-			up = &upgrade{"radarr_items", "radarr_movie_id", movieID, "", payload.MovieFile.Quality}
+			up = &upgrade{"radarr_items", "radarr_movie_id", movieID, nil, payload.MovieFile.Quality}
 		}
 		h.run(func() {
 			if err := h.syncer.SyncMovieByID(movieID); err != nil {
@@ -256,7 +262,7 @@ func (h *Handler) notifyUpgraded(u upgrade) {
 		logger.Warn("looking up %s %d to notify about its upgrade: %s", u.column, u.arrID, err.Error())
 		return
 	}
-	notify.TitleUpgraded(h.db, mediaItemID, u.what, u.quality)
+	notify.TitleUpgraded(h.db, mediaItemID, upgradedSummary(u.episodes), u.quality)
 }
 
 /*

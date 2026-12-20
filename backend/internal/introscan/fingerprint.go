@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	// the most of an episode's start fingerprinted, and the share of it: an intro sits in the
-	// first quarter, and the credits (shared too) are left out
+	// the most of an episode's start and end fingerprinted, and the share of it: an intro sits
+	// in the first quarter, the credits in the last
 	maxScanSecs   = 600.0
 	scanShare     = 0.25
 	minScanSecs   = 120.0
@@ -62,21 +62,55 @@ func probeDuration(ctx context.Context, path string) float64 {
 	return d
 }
 
+// Prints are the fingerprints of an episode's start and end
+type Prints struct {
+	Start []uint32
+	// nil when the episode's length is unknown
+	End []uint32
+	// where End starts, in seconds from the episode's start
+	EndOffset float64
+}
+
 /*
 Function:	Fingerprint
-Purpose:	the Chromaprint fingerprint of the start of an episode's first audio track, one point
-per pointSecs
+Purpose:	the Chromaprint fingerprints of the start and the end of an episode's first audio
+track, one point per pointSecs: the intro is in the start, the credits in the end
 Params:
   - ctx: cancels the scan
   - path: the episode's file
 */
-func Fingerprint(ctx context.Context, path string) ([]uint32, error) {
+func Fingerprint(ctx context.Context, path string) (Prints, error) {
 	ctx, cancel := context.WithTimeout(ctx, fingerprintTO)
 	defer cancel()
-	secs := scanLength(probeDuration(ctx, path))
-	cmd := command(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
-		"-t", strconv.FormatFloat(secs, 'f', 0, 64), "-i", path,
+	duration := probeDuration(ctx, path)
+	secs := scanLength(duration)
+	start, err := fingerprintPart(ctx, path, 0, secs)
+	if err != nil {
+		return Prints{}, err
+	}
+	prints := Prints{Start: start}
+	// the end needs the length; an episode too short for a start and an end apart has its
+	// credits in the start's span
+	if offset := duration - secs; duration > 0 && offset >= secs {
+		end, err := fingerprintPart(ctx, path, offset, secs)
+		if err != nil {
+			return Prints{}, err
+		}
+		prints.End, prints.EndOffset = end, offset
+	}
+	return prints, nil
+}
+
+// the fingerprint of secs of an episode's audio from offset on
+func fingerprintPart(ctx context.Context, path string, offset, secs float64) ([]uint32, error) {
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin"}
+	if offset > 0 {
+		// an input seek: fast, and exact as the audio is decoded
+		args = append(args, "-ss", strconv.FormatFloat(offset, 'f', 3, 64))
+	}
+	args = append(args, "-t", strconv.FormatFloat(secs, 'f', 0, 64), "-i", path,
 		"-map", "0:a:0", "-ac", "2", "-f", "chromaprint", "-fp_format", "raw", "-")
+	cmd := command(ctx, "ffmpeg", args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

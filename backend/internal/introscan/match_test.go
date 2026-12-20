@@ -102,3 +102,27 @@ func TestSeason(t *testing.T) {
 		}
 	}
 }
+
+func TestSeasonCredits(t *testing.T) {
+	r := rand.New(rand.NewSource(6))
+	// an ending song longer than any intro
+	credits := noise(r, secs(150))
+	fps := [][]uint32{
+		fakeEpisode(r, credits, 100, 300),
+		fakeEpisode(r, credits, 120, 300),
+		noise(r, secs(300)), // a finale with its own ending
+	}
+	got := SeasonCredits(fps)
+	for i, want := range []float64{100, 120} {
+		if got[i] == nil || !near(got[i].Start, want) || !near(got[i].Len(), 150) {
+			t.Errorf("episode %d: %v, want 150 s from %v", i, got[i], want)
+		}
+	}
+	if got[2] != nil {
+		t.Errorf("finale: found %+v, want none", *got[2])
+	}
+	// the intro bounds wouldn't take it
+	if Season(fps)[0] != nil {
+		t.Error("150 s counted as an intro")
+	}
+}
