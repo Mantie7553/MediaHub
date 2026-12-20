@@ -3,6 +3,7 @@ package webhooks
 import (
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -89,16 +90,11 @@ func TestUpgradeIsToldAfterItsSync(t *testing.T) {
 		"episodes":[{"id":3,"seasonNumber":1,"episodeNumber":5}],"episodeFile":{"quality":"Bluray-1080p"}}`)
 	post(h.RadarrWebhook, `{"eventType":"Download","isUpgrade":true,"movie":{"id":7},"movieFile":{"quality":"Bluray-2160p"}}`)
 	want := []upgrade{
-		{"sonarr_items", "sonarr_series_id", 12, "S01E05", "Bluray-1080p"},
-		{"radarr_items", "radarr_movie_id", 7, "", "Bluray-2160p"},
+		{"sonarr_items", "sonarr_series_id", 12, []episodeNumber{{1, 5}}, "Bluray-1080p"},
+		{"radarr_items", "radarr_movie_id", 7, nil, "Bluray-2160p"},
 	}
-	if len(told) != len(want) {
-		t.Fatalf("told %v, want %v", told, want)
-	}
-	for i := range want {
-		if told[i] != want[i] {
-			t.Errorf("told[%d] = %+v, want %+v", i, told[i], want[i])
-		}
+	if !reflect.DeepEqual(told, want) {
+		t.Errorf("told %+v, want %+v", told, want)
 	}
 }
 
