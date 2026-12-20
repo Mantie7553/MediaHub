@@ -4,9 +4,12 @@ import "github.com/Mantie7553/MediaHub/backend/internal/clients/aniskip"
 
 // one stream from ffprobe -show_streams
 type probeStream struct {
-	Index       int    `json:"index"`
-	CodecType   string `json:"codec_type"`
-	CodecName   string `json:"codec_name"`
+	Index     int    `json:"index"`
+	CodecType string `json:"codec_type"`
+	CodecName string `json:"codec_name"`
+	// a video's size in pixels
+	Width       int `json:"width"`
+	Height      int `json:"height"`
 	Disposition struct {
 		Default int `json:"default"`
 		Forced  int `json:"forced"`
@@ -64,9 +67,12 @@ type subtitleTrack struct {
 
 // what a transcode contains, saved as stream.json in the transcode folder
 type streamManifest struct {
-	Source        string          `json:"source"`
-	Duration      float64         `json:"duration"`
-	VideoCodec    string          `json:"video_codec"`
+	Source     string  `json:"source"`
+	Duration   float64 `json:"duration"`
+	VideoCodec string  `json:"video_codec"`
+	// the video's size, 0 when unknown (manifests saved before it was kept)
+	Width         int             `json:"width"`
+	Height        int             `json:"height"`
 	AudioIndex    int             `json:"audio_index"`
 	AudioLanguage string          `json:"audio_language"`
 	BurnIndex     int             `json:"burn_index"` // subtitle drawn into the video, -1 for none

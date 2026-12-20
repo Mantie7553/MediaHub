@@ -53,7 +53,7 @@ Params:
 func probeStreams(filePath string) (probeResult, error) {
 	args := append([]string{"-v", "error"}, inputOnlyLocal...)
 	out, err := exec.Command("ffprobe", append(args,
-		"-show_entries", "stream=index,codec_type,codec_name:stream_tags=language,title,filename,mimetype:stream_disposition=default,forced:format=duration:chapter=start_time,end_time:chapter_tags=title",
+		"-show_entries", "stream=index,codec_type,codec_name,width,height:stream_tags=language,title,filename,mimetype:stream_disposition=default,forced:format=duration:chapter=start_time,end_time:chapter_tags=title",
 		"-of", "json",
 		filePath,
 	)...).Output()
@@ -233,6 +233,7 @@ func buildManifest(filePath string, probe probeResult, audioIndex, burnIndex int
 	for _, s := range probe.Streams {
 		if s.CodecType == "video" && manifest.VideoCodec == "" {
 			manifest.VideoCodec = s.CodecName
+			manifest.Width, manifest.Height = s.Width, s.Height
 		}
 		if s.Index == audioIndex {
 			manifest.AudioLanguage = s.Tags.Language
