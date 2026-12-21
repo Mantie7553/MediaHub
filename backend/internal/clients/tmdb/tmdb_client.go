@@ -146,6 +146,62 @@ func (c *Client) Search(kind, query string) ([]Item, error) {
 	return p.Results, err
 }
 
+// genreNames are TMDB's genres by id, for each kind (GET /genre/{kind}/list, which rarely changes)
+var genreNames = map[string]map[int]string{
+	Movie: {
+		28: "Action", 12: "Adventure", 16: "Animation", 35: "Comedy", 80: "Crime", 99: "Documentary",
+		18: "Drama", 10751: "Family", 14: "Fantasy", 36: "History", 27: "Horror", 10402: "Music",
+		9648: "Mystery", 10749: "Romance", 878: "Science Fiction", 10770: "TV Movie", 53: "Thriller",
+		10752: "War", 37: "Western",
+	},
+	TV: {
+		10759: "Action & Adventure", 16: "Animation", 35: "Comedy", 80: "Crime", 99: "Documentary",
+		18: "Drama", 10751: "Family", 10762: "Kids", 9648: "Mystery", 10763: "News", 10764: "Reality",
+		10765: "Sci-Fi & Fantasy", 10766: "Soap", 10767: "Talk", 10768: "War & Politics", 37: "Western",
+	},
+}
+
+// GenreNames are TMDB's genres of a kind by id
+func GenreNames(kind string) map[int]string {
+	return genreNames[kind]
+}
+
+// Genres names an item's genres, as TMDB calls them for its kind
+func (i Item) Genres(kind string) []string {
+	names := make([]string, 0, len(i.GenreIDs))
+	for _, id := range i.GenreIDs {
+		if name, ok := genreNames[kind][id]; ok {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+/*
+Function:	Discover
+Purpose:	the most popular shows or movies in any of some genres, adult ones left out
+Params:
+  - kind: TV or Movie
+  - genreIDs: TMDB genre ids, any of which a result has
+  - pageNumber: from 1, 20 results a page
+*/
+func (c *Client) Discover(kind string, genreIDs []int, pageNumber int) ([]Item, error) {
+	ids := make([]string, len(genreIDs))
+	for i, id := range genreIDs {
+		ids[i] = strconv.Itoa(id)
+	}
+	var p page
+	err := c.get("/discover/"+kind, url.Values{
+		"with_genres":   {strings.Join(ids, "|")},
+		"sort_by":       {"popularity.desc"},
+		"include_adult": {"false"},
+		// a few votes keeps out the obscure titles popularity alone lets through
+		"vote_count.gte": {"50"},
+		"page":           {strconv.Itoa(pageNumber)},
+	}, &p)
+	return p.Results, err
+}
+
 // Details is what a show or movie page on TMDB says about it
 type Details struct {
 	ID               int    `json:"id"`

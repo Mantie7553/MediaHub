@@ -82,6 +82,7 @@ type RelationAttributes struct {
 }
 
 type Tag struct {
+	ID         string        `json:"id"`
 	Attributes TagAttributes `json:"attributes"`
 }
 

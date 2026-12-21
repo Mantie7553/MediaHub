@@ -126,3 +126,20 @@ func TestLibraryStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscoverAsksForAnyOfTheGenres(t *testing.T) {
+	c := testClient(t, "abc123", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/discover/tv" || q.Get("with_genres") != "18|80" || q.Get("sort_by") != "popularity.desc" || q.Get("page") != "2" {
+			t.Errorf("asked %s?%s", r.URL.Path, r.URL.RawQuery)
+		}
+		w.Write([]byte(`{"results":[{"id":1,"name":"The Wire","genre_ids":[18,80,999]}]}`))
+	})
+	items, err := c.Discover(TV, []int{18, 80}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := items[0].Genres(TV); len(got) != 2 || got[0] != "Drama" || got[1] != "Crime" {
+		t.Errorf("genres = %v, unknown ids left out", got)
+	}
+}

@@ -52,6 +52,8 @@ export default function Discover() {
     const isMusic = activeTab === "music_track";
     const sections = useApi(isMusic ? null : `/search?type=${activeTab}`, { initial: emptySections });
     const library = useApi(isMusic ? null : `/media?available=true&type=${activeTab}`, { initial: [] });
+    // picked from the user's taste (the genres they like best); hidden when empty or failed
+    const forYou = useApi(isMusic ? null : `/recommendations?type=${activeTab}`, { initial: [] });
     // the finished search: its query, results and error. null when not searching
     const [search, setSearch] = useState(null);
     const [searching, setSearching] = useState(false);
@@ -105,6 +107,9 @@ export default function Discover() {
             <MusicDiscover onListChange={refresh}/>
         ) : (
             <>
+                {forYou.data.length > 0 && <ContentList items={forYou.data} heading="For you" userContentMap={userContentMap}
+                    onListChange={refresh} expandKey={`discover:${tabKey}:for_you`} sortOptions={resultSorts("Best fit")}/>}
+
                 {availableNow}
 
                 <SearchField
