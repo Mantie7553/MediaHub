@@ -73,7 +73,8 @@ services:
       # local copies of recently read media files, kept in backend-data (see .env.example)
       CACHE_MAX_GB: ${CACHE_MAX_GB:-5}
       TRANSCODE_ENCODER: ${TRANSCODE_ENCODER:-libx264}
-      TRANSCODE_HWACCEL: ${TRANSCODE_HWACCEL:-none}
+      # empty lets the backend pick: NVDEC with NVENC, none otherwise. "none" turns GPU decoding off
+      TRANSCODE_HWACCEL: ${TRANSCODE_HWACCEL:-}
       # fallback manga source for chapters MangaDex doesn't host
       SUWAYOMI_URL: http://suwayomi:4567
       SUWAYOMI_USER: admin

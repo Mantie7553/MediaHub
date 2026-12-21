@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -438,7 +439,7 @@ func waitUntilReady(tc *transcode, start float64) error {
 	first := min(max(int(start/segmentSecs), 0), count-1)
 	deadline := time.Now().Add(readyTimeout)
 	for seg := first; seg < min(first+readySegments, count); seg++ {
-		if err := tc.waitForSegment(seg, deadline); err != nil && seg == first {
+		if err := tc.waitForSegment(context.Background(), seg, deadline); err != nil && seg == first {
 			return err
 		} else if err != nil {
 			break
@@ -758,7 +759,7 @@ func (h *Handler) ServeSegment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		seg, _ := strconv.Atoi(match[1])
-		if err := tc.waitForSegment(seg, time.Now().Add(segmentTimeout)); err != nil {
+		if err := tc.waitForSegment(r.Context(), seg, time.Now().Add(segmentTimeout)); err != nil {
 			logger.Warn("segment %s of %s not ready: %v", file, tempDir, err)
 			utils.Error(w, http.StatusNotFound, "segment not ready")
 			return

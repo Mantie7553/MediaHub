@@ -8,8 +8,9 @@ services:
           devices:
             - driver: nvidia
               count: all
-              # video mounts the NVENC/NVDEC libraries ffmpeg loads
-              capabilities: [gpu, video, utility]
+              # video mounts the NVENC/NVDEC libraries ffmpeg loads, compute CUDA and the
+              # OpenCL that tone maps HDR movies
+              capabilities: [gpu, video, compute, utility]
     environment:
-      NVIDIA_DRIVER_CAPABILITIES: video,utility
+      NVIDIA_DRIVER_CAPABILITIES: video,compute,utility
       TRANSCODE_ENCODER: nvenc

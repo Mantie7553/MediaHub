@@ -7,6 +7,7 @@ type probeStream struct {
 	Index     int    `json:"index"`
 	CodecType string `json:"codec_type"`
 	CodecName string `json:"codec_name"`
+	PixFmt    string `json:"pix_fmt"` // a video's pixel format, for what the GPU can decode
 	// a video's size in pixels
 	Width  int `json:"width"`
 	Height int `json:"height"`
@@ -81,6 +82,7 @@ type streamManifest struct {
 	Source     string  `json:"source"`
 	Duration   float64 `json:"duration"`
 	VideoCodec string  `json:"video_codec"`
+	PixFmt     string  `json:"pix_fmt,omitempty"` // "" in manifests saved before it was kept
 	// the video's size, 0 when unknown (manifests saved before it was kept)
 	Width  int  `json:"width"`
 	Height int  `json:"height"`
