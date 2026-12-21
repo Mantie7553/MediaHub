@@ -20,6 +20,8 @@ import MergeMovieModal from "../../components/modals/MergeMovieModal";
 import { userIsAdmin } from "../../utils/auth";
 import { saveListEntry } from "../../services/mediaService";
 import useCollectionPicker from "../../hooks/useCollectionPicker";
+import useRewatch from "../../hooks/useRewatch";
+import { videoStartAt } from "../../utils/revisit";
 
 export default function MovieDetailsPage() {
     const navigate = useNavigate();
@@ -31,6 +33,7 @@ export default function MovieDetailsPage() {
     const wishlisted = useWishlistStore(state => state.keys.has(id));
     const removeEntry = useRemoveFromList(userEntry, refresh);
     const rating = useRating(userEntry, !listLoading, movie?.title, refresh);
+    const rewatch = useRewatch(userEntry, id, "movie", refresh);
     const editRef = useRef(null);
     const uploadRef = useRef(null);
     // a cover just uploaded, with a version so the browser doesn't show the one it cached
@@ -47,7 +50,7 @@ export default function MovieDetailsPage() {
     // resume unless barely started or within the last 2 minutes (credits)
     const position = movie?.metadata.position_secs ?? 0
     const duration = movie?.metadata.duration_secs ?? 0
-    const canResume = position > 30 && (!duration || position < duration - 120)
+    const canResume = videoStartAt(position, duration) > 0
     // transcode what Play plays before it's pressed
     usePrepareStream("movie", movie?.metadata.file_path ? id : null, canResume ? position : 0)
 
@@ -55,6 +58,9 @@ export default function MovieDetailsPage() {
     if (notFound) return <NotFound title="Movie not found" hint="This movie isn't in the library any more. It may have been removed." />
     if (error) return <ErrorState error={error} title="Couldn't load this movie" onRetry={refetch} showBack />
     if (!movie) return null
+
+    // from the start, a movie already completed is a rewatch, counted once it reaches the credits
+    const playFromStart = () => rewatch.start().then(() => openViewer(navigate, `/watch/movie/${id}`, { position: 0 }))
 
     const runtime = movie.metadata.runtime_mins
     const year = movie.release_date && Format.year(movie.release_date) !== "0" ? Format.year(movie.release_date) : null
@@ -69,23 +75,25 @@ export default function MovieDetailsPage() {
                     year,
                     runtime && (runtime >= 60 ? `${Math.floor(runtime / 60)}h ${runtime % 60}m` : `${runtime}m`),
                     movie.metadata.director && `Directed by ${movie.metadata.director}`,
+                    rewatch.times,
                 ]}
+                badges={rewatch.badge}
                 genres={movie.metadata.genres ?? []}
                 description={movie.description}
                 html
                 note={!movie.metadata.file_path && "Not downloaded yet, so it can't be played."}
                 primary={movie.metadata.file_path && <button
                     className="btn btn-primary btn-lg shadow-glow px-6"
-                    onClick={() => openViewer(navigate, `/watch/movie/${id}`, { position: canResume ? position : 0 })}
+                    onClick={() => canResume ? openViewer(navigate, `/watch/movie/${id}`, { position }) : playFromStart()}
                 >
                     <Play size={18} fill="currentColor"/>
-                    {canResume ? `Resume from ${Format.duration(position)}` : "Play"}
+                    {canResume ? `Resume from ${Format.duration(position)}` : rewatch.canStart && !rewatch.runStartedAt ? "Watch again" : "Play"}
                 </button>}
                 actions={<>
                     {movie.metadata.file_path && canResume && (
                         <button
                             className="btn btn-square sm:w-auto sm:px-4 border-white/10 bg-white/10 hover:bg-white/15"
-                            onClick={() => openViewer(navigate, `/watch/movie/${id}`, { position: 0 })}
+                            onClick={playFromStart}
                             aria-label="Start over"
                         >
                             <RotateCcw size={18}/> <span className="hidden sm:inline">Start over</span>
@@ -104,6 +112,7 @@ export default function MovieDetailsPage() {
                     {rating.button}
                     <ActionMenu>
                         <ActionMenuItem icon={ListPlus} label="Add to a collection…" onClick={() => picker.open({ id, type: movie.type, title: movie.title })}/>
+                        {rewatch.menuItem}
                         {isAdmin && <>
                             <ActionMenuItem icon={PencilLine} label="Edit details…" onClick={() => editRef.current.showModal()}/>
                             <ActionMenuItem icon={Combine} label="Merge with another movie…" onClick={() => setMerging(true)}/>

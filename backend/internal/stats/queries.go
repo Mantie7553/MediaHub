@@ -131,6 +131,7 @@ Purpose:	the headline counts: time by kind, titles, parts finished and plays in 
 */
 func totals(q Querier, s Scope) (Totals, error) {
 	var t Totals
+	var movieRepeats int
 	err := q.QueryRow(ranged()+`
 		SELECT
 			COALESCE(SUM(secs) FILTER (WHERE kind IN ('anime', 'tv', 'movie')), 0),
@@ -146,15 +147,49 @@ func totals(q Querier, s Scope) (Totals, error) {
 				WHERE st.user_id = $1 AND st.status = 'completed' AND `+after("st.updated_at")+`),
 			(SELECT COUNT(*) FROM user_media_status st JOIN titles t ON t.id = st.media_item_id
 				WHERE st.user_id = $1 AND st.status = 'completed' AND t.type = 'movie' AND `+after("st.updated_at")+`),
+			(SELECT COUNT(*) FROM title_repeats rp JOIN titles t ON t.id = rp.media_item_id
+				WHERE rp.user_id = $1 AND `+after("rp.finished_at")+`),
+			(SELECT COUNT(*) FROM title_repeats rp JOIN titles t ON t.id = rp.media_item_id
+				WHERE rp.user_id = $1 AND t.type = 'movie' AND `+after("rp.finished_at")+`),
 			(SELECT COALESCE(SUM(c.page_count), 0) FROM manga_progress p
 				JOIN manga_chapters c ON c.id = p.chapter_id
 				JOIN titles t ON t.id = p.media_item_id
 				WHERE p.user_id = $1 AND p.completed AND `+after("p.completed_at")+`)
 		FROM ev`, s.args()...).Scan(
 		&t.WatchSecs, &t.ListenSecs, &t.ReadSecs, &t.Titles, &t.Tracks,
-		&t.Episodes, &t.Chapters, &t.Volumes, &t.Plays, &t.Completed, &t.Movies, &t.Pages,
+		&t.Episodes, &t.Chapters, &t.Volumes, &t.Plays, &t.Completed, &t.Movies, &t.Repeats, &movieRepeats, &t.Pages,
 	)
+	// finishing a title again is finishing it
+	t.Completed += t.Repeats
+	t.Movies += movieRepeats
 	return t, err
+}
+
+/*
+Function:	revisited
+Purpose:	the titles the user has watched or read the most times, whatever the range: a rewatch
+isn't spread over days the way time is, and the count can be set by hand for ones before it was kept
+*/
+func revisited(q Querier, s Scope) ([]RevisitedTitle, error) {
+	rows, err := q.Query(snapshot()+`
+		SELECT t.id, t.type, t.title, t.cover, t.is_anime, st.repeat_count + 1
+		FROM user_media_status st JOIN titles t ON t.id = st.media_item_id
+		WHERE st.user_id = $1 AND st.repeat_count > 0
+		ORDER BY st.repeat_count DESC, st.updated_at DESC
+		LIMIT $5`, s.args(topLimit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []RevisitedTitle{}
+	for rows.Next() {
+		var t RevisitedTitle
+		if err := rows.Scan(&t.ID, &t.Type, &t.Title, &t.Cover, &t.IsAnime, &t.Times); err != nil {
+			return nil, err
+		}
+		list = append(list, t)
+	}
+	return list, rows.Err()
 }
 
 /*

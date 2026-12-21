@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import Format from "../../utils/format";
 import { mediaStatusDot } from "../../utils/status";
 import { progressMeta, progressPercent } from "../../utils/progress";
+import { timesLabel } from "../../utils/revisit";
 import { useEffect, useRef, useState } from "react";
 import api from "../../services/api";
 import AddToListModal from "../modals/AddToListModal";
@@ -138,6 +139,10 @@ function mediaInfo(item) {
 
         default: break
     }
+    // a list entry finished more than once says how many times, short to fit the card
+    if (item.repeat_count > 0 && timesLabel(item.media_type ?? item.type, item.repeat_count)) {
+        meta = [meta, `${item.repeat_count + 1}×`].filter(Boolean).join(" · ")
+    }
     // Continue cards come with where the user is up to
     if (item.progress_label != null) meta = item.progress_label
     if (item.progress_pct != null) progressPct = item.progress_pct
@@ -177,11 +182,11 @@ function ActionButtons({item, userEntry, onListChange, onDeleted}) {
         if (openCount > 0) dialogRef.current?.showModal();
     }, [openCount]);
 
-    function handleConfirm({ status, score, progress }) {
+    function handleConfirm({ status, score, progress, repeat_count }) {
         setLoading(true);
         if (userEntry || item.id) {
             // on their list already, or in the library — save the entry, no download
-            saveListEntry(userEntry, { media_item_id: item.id }, { status, rating: score === 0 ? null : score, progress })
+            saveListEntry(userEntry, { media_item_id: item.id }, { status, rating: score === 0 ? null : score, progress, repeat_count })
             .then(res => {
                 toast.success(userEntry ? "List updated" : "Added to your list");
                 onListChange?.();

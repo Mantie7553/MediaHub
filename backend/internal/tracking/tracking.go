@@ -155,13 +155,22 @@ func partsOf(q Querier, mediaType, userID, mediaItemID string) (Parts, error) {
 Function:	SyncStatus
 Purpose:	Work out a user's list status for a title from how many of its parts they have done (or
 the count they gave, while it holds) against how many it has, and whether it has finished coming
-out, and save it when it changes. The rating is never touched
+out, and save it when it changes. The rating is never touched. A run through the title again
+(see runs.go) ends once its parts are all finished
 Params:
   - q: the database or a transaction
   - userID: the user
   - mediaItemID: the title
 */
 func SyncStatus(q Querier, userID, mediaItemID string) error {
+	if err := syncStatus(q, userID, mediaItemID); err != nil {
+		return err
+	}
+	_, err := FinishRunIfDone(q, userID, mediaItemID)
+	return err
+}
+
+func syncStatus(q Querier, userID, mediaItemID string) error {
 	t, err := mediaType(q, mediaItemID)
 	if err != nil {
 		return err

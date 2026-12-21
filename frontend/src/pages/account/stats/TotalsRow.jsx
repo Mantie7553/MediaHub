@@ -22,8 +22,10 @@ export default function TotalsRow({ report, kind }) {
     const score = <StatTile key="score" icon={Star} label="Average score"
         value={ratings.average != null ? ratings.average.toFixed(1) : "—"}
         hint={`${n(ratings.count)} rated, all time`}/>
+    // finishing a title again counts as completing it, and the hint says how many were
+    const again = totals.repeats > 0 ? `, ${n(totals.repeats)} again` : ""
     const titles = <StatTile key="titles" icon={Layers} label="Titles" value={n(totals.titles)}
-        hint={`${n(totals.completed)} completed`}/>
+        hint={`${n(totals.completed)} completed${again}`}/>
 
     const tiles = {
         all: [

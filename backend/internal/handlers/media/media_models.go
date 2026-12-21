@@ -84,6 +84,8 @@ type Episode struct {
 	DurationSecs  float64 `json:"duration_secs"`
 	// false when its file was deleted (in Sonarr or from disk): it keeps its place and progress
 	Available bool `json:"available"`
+	// when it was last watched to the end, for telling what a rewatch has got through
+	LastDoneAt *time.Time `json:"last_done_at"`
 }
 
 // LIGHT NOVEL
@@ -103,6 +105,8 @@ type LightNovelVolume struct {
 	AnchorBlock    *int     `json:"anchor_block"`
 	AnchorChar     *int     `json:"anchor_char"`
 	BookmarkBlock  *int     `json:"bookmark_block"`
+	// when it was last read to the end, for telling what a reread has got through
+	LastDoneAt *time.Time `json:"last_done_at"`
 }
 
 type LightNovelDetail struct {
@@ -129,6 +133,8 @@ type MangaChapter struct {
 	CreatedAt     *time.Time `json:"created_at"`
 	Completed     bool       `json:"completed"`
 	LastPageRead  *int       `json:"last_page_read"`
+	// when it was last read to the end, for telling what a reread has got through
+	LastDoneAt *time.Time `json:"last_done_at"`
 }
 
 type MangaProgress struct {

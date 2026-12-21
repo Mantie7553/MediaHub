@@ -33,6 +33,8 @@ import { partSorts } from "../../utils/sortOptions";
 import { rateTitle } from "../../stores/useRatingStore";
 import { readStored, writeStored } from "../../utils/storage";
 import { seasonDismissKey, shouldPromptSeasonRating } from "../../utils/ratingPrompt";
+import useRewatch from "../../hooks/useRewatch";
+import { doneNow, videoStartAt } from "../../utils/revisit";
 
 // oldest to newest by number, or the other way, or what's left to do first
 const episodeSorts = partSorts("Unwatched");
@@ -48,6 +50,7 @@ export default function AnimeDetailsPage() {
     const removeEntry = useRemoveFromList(userEntry, refresh);
     const { item: anime, loading, error, notFound, refetch } = useMediaItem(id);
     const rating = useRating(userEntry, !listLoading, anime?.title, refresh);
+    const rewatch = useRewatch(userEntry, id, anime?.type, refresh);
     const [episodes, setEpisodes] = useState([]);
     const [watchedEpisodes, setWatchedEpisodes] = useState(new Set());
     const [episodeProgress, setEpisodeProgress] = useState({});
@@ -157,6 +160,7 @@ export default function AnimeDetailsPage() {
                 askSeasonRating(watchedEpisodes, next);
                 // the server moves the list status along with what's watched
                 refresh();
+                if (rewatch.runStartedAt) reloadEpisodes();
             })
             .catch(err => toast.error(err, "Could not update the episode"))
     }
@@ -169,6 +173,7 @@ export default function AnimeDetailsPage() {
                 setWatchedEpisodes(next);
                 askSeasonRating(watchedEpisodes, next);
                 refresh();
+                if (rewatch.runStartedAt) reloadEpisodes();
             })
             .catch(err => toast.error(err, `Could not update season ${seasonNum}`))
     }
@@ -178,6 +183,7 @@ export default function AnimeDetailsPage() {
             .then(() => {
                 setWatchedEpisodes(watched ? new Set(episodes.map(ep => ep.id)) : new Set());
                 refresh();
+                if (rewatch.runStartedAt) reloadEpisodes();
             })
             .catch(err => toast.error(err, "Could not update the show"));
     }
@@ -186,11 +192,14 @@ export default function AnimeDetailsPage() {
     const durationOf = ep => episodeProgress[ep.id]?.duration ?? ep.duration_secs ?? 0
     // an episode whose file was deleted keeps its place in the list, but can't be played
     const playable = episodes.filter(ep => ep.available !== false)
-    // the first episode not watched yet that can be played is where the user is up to
-    const nextEpisode = playable.find(ep => !watchedEpisodes.has(ep.id))
+    // where to play an episode from: where it was left, or the start once it was watched into the credits
+    const startOf = ep => videoStartAt(positionOf(ep), durationOf(ep))
+    // the first episode not watched yet that can be played is where the user is up to; on a
+    // rewatch, the first not watched again since it began
+    const nextEpisode = playable.find(ep => !doneNow(watchedEpisodes.has(ep.id), ep.last_done_at, rewatch.runStartedAt))
     // the episode Play plays, transcoding before it's pressed
     const playTarget = episodesLoaded ? nextEpisode ?? playable[0] ?? null : null
-    usePrepareStream("episode", playTarget?.id ?? null, nextEpisode ? positionOf(nextEpisode) : 0)
+    usePrepareStream("episode", playTarget?.id ?? null, nextEpisode ? startOf(nextEpisode) : 0)
 
     if (loading) return <DetailsSkeleton />
     if (notFound) return <NotFound title="Show not found" hint="This show isn't in the library any more. It may have been removed." />
@@ -211,9 +220,10 @@ export default function AnimeDetailsPage() {
 
     const episodeLabel = ep => multiSeason ? `S${ep.season_number} · E${ep.episode_number}` : `Episode ${ep.episode_number}`
     const primary = nextEpisode
-        ? { label: `${positionOf(nextEpisode) > 30 ? "Resume" : "Play"} ${episodeLabel(nextEpisode)}`, run: () => watch(nextEpisode, positionOf(nextEpisode)) }
+        ? { label: `${startOf(nextEpisode) > 0 ? "Resume" : "Play"} ${episodeLabel(nextEpisode)}`, run: () => watch(nextEpisode, startOf(nextEpisode)) }
         : playable.length > 0
-            ? { label: "Watch again", run: () => watch(playable[0], 0) }
+            // a completed show starts a rewatch, which brings it back to Continue watching and counts
+            ? { label: "Watch again", run: () => rewatch.start().then(() => watch(playable[0], 0)) }
             : null
 
     const linkedSeason = searchParams.get("season")
@@ -231,11 +241,15 @@ export default function AnimeDetailsPage() {
                 cover={{ src: newCover ?? anime.cover_image_url }}
                 eyebrow={anime.type === "tv" ? "TV Show" : "Anime"}
                 title={anime.title}
-                badges={anime.metadata.status && <StatusPill label={anime.metadata.status} tone={animeBadge(anime.metadata.status)?.replace("badge-", "")}/>}
+                badges={(anime.metadata.status || rewatch.badge) && <>
+                    {anime.metadata.status && <StatusPill label={anime.metadata.status} tone={animeBadge(anime.metadata.status)?.replace("badge-", "")}/>}
+                    {rewatch.badge}
+                </>}
                 meta={[
                     anime.release_date && Format.year(anime.release_date),
                     episodes.length > 0 && `${episodes.length} episodes`,
                     multiSeason && `${seasonNumbers.length} seasons`,
+                    rewatch.times,
                 ]}
                 genres={anime.metadata.genres ?? []}
                 description={anime.description}
@@ -259,6 +273,7 @@ export default function AnimeDetailsPage() {
                         <ActionMenuItem icon={ListPlus} label="Add to a collection…" onClick={() => picker.open({ id, type: anime.type, title: anime.title })}/>
                         <ActionMenuItem icon={CheckCheck} label="Mark all watched" onClick={() => markShow(true)}/>
                         <ActionMenuItem icon={Undo2} label="Mark all unwatched" onClick={() => markShow(false)}/>
+                        {rewatch.menuItem}
                         {isAdmin && <>
                             <ActionMenuItem icon={PencilLine} label="Edit details…" onClick={() => editRef.current.showModal()}/>
                             <ActionMenuItem icon={Upload} label="Add episode files…" onClick={() => uploadRef.current.showModal()}/>
@@ -316,7 +331,7 @@ export default function AnimeDetailsPage() {
                                 ? `${Math.max(1, Math.ceil((duration - position) / 60))} min left`
                                 : watched ? "Watched" : duration > 0 ? `${Math.round(duration / 60)} min` : null}
                             current={nextEpisode?.id === ep.id}
-                            onOpen={() => watch(ep, position)}
+                            onOpen={() => watch(ep, startOf(ep))}
                             openLabel={`Watch episode ${ep.episode_number}`}
                             unavailable={unavailable}
                             menu={pieces.menu({ kind: "episode", id: ep.id, label: ep.title ?? episodeLabel(ep), title: ep.title })}

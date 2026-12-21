@@ -356,7 +356,7 @@ func (h *Handler) GetSpecific(w http.ResponseWriter, r *http.Request) {
 		rows, err := h.db.Query(
 			`SELECT mc.id, mc.chapter_number, mc.title, mc.file_path, mc.page_count, mc.created_at,
 			COALESCE(mp.completed, false),
-			mp.last_page_read
+			mp.last_page_read, mp.last_done_at
 			FROM manga_chapters mc
 			LEFT JOIN manga_progress mp ON mp.chapter_id = mc.id AND mp.user_id = $2
 			WHERE mc.media_item_id = $1 ORDER BY mc.chapter_number`,
@@ -373,7 +373,7 @@ func (h *Handler) GetSpecific(w http.ResponseWriter, r *http.Request) {
 			err := rows.Scan(
 				&chapter.ID, &chapter.ChapterNumber, &chapter.Title,
 				&chapter.FilePath, &chapter.PageCount, &chapter.CreatedAt,
-				&chapter.Completed, &chapter.LastPageRead,
+				&chapter.Completed, &chapter.LastPageRead, &chapter.LastDoneAt,
 			)
 
 			if utils.InternalError(w, err) {
@@ -400,7 +400,7 @@ func (h *Handler) GetSpecific(w http.ResponseWriter, r *http.Request) {
 			`SELECT lnv.id, lnv.volume_number, lnv.title,
 			COALESCE(lnp.completed, false),
 			COALESCE(lnp.scroll_position, 0),
-			lnp.anchor_block, lnp.anchor_char, lnp.bookmark_block
+			lnp.anchor_block, lnp.anchor_char, lnp.bookmark_block, lnp.last_done_at
 			FROM light_novel_volumes lnv
 			LEFT JOIN light_novel_progress lnp ON lnp.volume_id = lnv.id AND lnp.user_id = $2
 			WHERE lnv.media_item_id = $1 ORDER BY lnv.volume_number`,
@@ -414,7 +414,7 @@ func (h *Handler) GetSpecific(w http.ResponseWriter, r *http.Request) {
 		for volumeRows.Next() {
 			var volume LightNovelVolume
 			if err := volumeRows.Scan(&volume.ID, &volume.VolumeNumber, &volume.Title, &volume.Completed, &volume.ScrollPosition,
-				&volume.AnchorBlock, &volume.AnchorChar, &volume.BookmarkBlock); utils.InternalError(w, err) {
+				&volume.AnchorBlock, &volume.AnchorChar, &volume.BookmarkBlock, &volume.LastDoneAt); utils.InternalError(w, err) {
 				return
 			}
 			volumes = append(volumes, volume)
@@ -457,7 +457,8 @@ func (h *Handler) MangaProgress(w http.ResponseWriter, r *http.Request) {
 		VALUES ($1, $2, (SELECT media_item_id FROM manga_chapters WHERE id = $2), $3, $4, NOW())
 		ON CONFLICT (user_id, chapter_id) DO UPDATE SET
 		last_page_read = EXCLUDED.last_page_read,
-		completed = EXCLUDED.completed,
+		completed = manga_progress.completed OR EXCLUDED.completed,
+		last_done_at = CASE WHEN EXCLUDED.completed THEN NOW() ELSE manga_progress.last_done_at END,
 		updated_at = NOW()`,
 		user.UserID, chapterId, req.LastPageRead, req.Completed,
 	)
@@ -466,7 +467,8 @@ func (h *Handler) MangaProgress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// the reader saves every few pages, the status only moves when a chapter is finished
+	// the reader saves every few pages, the status only moves when a chapter is finished. A chapter
+	// already read stays read while it's read again from the start; only marking it unread clears it
 	if req.Completed && utils.InternalError(w, tracking.SyncStatusOf(h.db, user.UserID, tracking.ChapterTitle, chapterId)) {
 		return
 	}
@@ -875,7 +877,8 @@ func (h *Handler) GetEpisodes(w http.ResponseWriter, r *http.Request) {
 		COALESCE(uap.watched, false),
 		COALESCE(uep.position_secs, 0),
 		COALESCE(uep.duration_secs, 0),
-		COALESCE(e.file_path, '') <> ''
+		COALESCE(e.file_path, '') <> '',
+		uap.last_done_at
 		FROM episodes e
 		LEFT JOIN user_anime_progress uap ON uap.episode_id = e.id AND uap.user_id = $2
 		LEFT JOIN user_episode_progress uep ON uep.episode_id = e.id AND uep.user_id = $2
@@ -890,7 +893,7 @@ func (h *Handler) GetEpisodes(w http.ResponseWriter, r *http.Request) {
 
 	for rows.Next() {
 		var ep Episode
-		if err := rows.Scan(&ep.ID, &ep.SeasonNumber, &ep.EpisodeNumber, &ep.Title, &ep.TitleLocked, &ep.Watched, &ep.PositionSecs, &ep.DurationSecs, &ep.Available); err != nil {
+		if err := rows.Scan(&ep.ID, &ep.SeasonNumber, &ep.EpisodeNumber, &ep.Title, &ep.TitleLocked, &ep.Watched, &ep.PositionSecs, &ep.DurationSecs, &ep.Available, &ep.LastDoneAt); err != nil {
 			utils.InternalError(w, err)
 			return
 		}
@@ -940,19 +943,27 @@ func (h *Handler) UpdateEpisodeProgress(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// as if the box was ticked; one already ticked keeps when it was
-	if reachedEnd(req.PositionSecs, req.DurationSecs) {
+	// as if the box was ticked; one already ticked keeps when it was first watched, and counts as
+	// watched again for a rewatch
+	switch {
+	case reachedEnd(req.PositionSecs, req.DurationSecs):
 		_, err = h.db.Exec(
 			`INSERT INTO user_anime_progress (user_id, episode_id, watched, watched_at)
 			VALUES ($1, $2, true, NOW())
-			ON CONFLICT (user_id, episode_id) DO UPDATE SET watched = true, watched_at = NOW()
-			WHERE user_anime_progress.watched IS NOT TRUE`,
+			ON CONFLICT (user_id, episode_id) DO UPDATE SET watched = true,
+			watched_at = CASE WHEN user_anime_progress.watched THEN user_anime_progress.watched_at ELSE NOW() END,
+			last_done_at = NOW()`,
 			user.UserID, episodeId,
 		)
 		if utils.InternalError(w, err) {
 			return
 		}
 		if utils.InternalError(w, tracking.SyncStatusOf(h.db, user.UserID, tracking.EpisodeTitle, episodeId)) {
+			return
+		}
+	case tracking.InCredits(req.PositionSecs, req.DurationSecs):
+		// stopping in the credits finishes the episode for a rewatch, as on the Continue row
+		if utils.InternalError(w, tracking.FinishRunOf(h.db, user.UserID, tracking.EpisodeTitle, episodeId)) {
 			return
 		}
 	}
@@ -1002,6 +1013,12 @@ func (h *Handler) UpdateMovieProgress(w http.ResponseWriter, r *http.Request) {
 	if n, _ := res.RowsAffected(); n == 0 {
 		utils.Error(w, http.StatusNotFound, "movie not found")
 		return
+	}
+	// into the credits of a movie being watched again counts the rewatch
+	if tracking.InCredits(req.PositionSecs, req.DurationSecs) {
+		if _, err := tracking.FinishRun(h.db, user.UserID, movieId); utils.InternalError(w, err) {
+			return
+		}
 	}
 
 	err = h.recordWatching(user.UserID, `SELECT media_item_id FROM movie_metadata WHERE media_item_id = $2`, movieId, req.WatchedSecs)
@@ -1070,7 +1087,8 @@ func (h *Handler) MarkChapterRead(w http.ResponseWriter, r *http.Request) {
 	_, err := h.db.Exec(
 		`INSERT INTO manga_progress (user_id, chapter_id, media_item_id, completed, updated_at)
 		VALUES ($1, $2, (SELECT media_item_id FROM manga_chapters WHERE id = $2), $3, NOW())
-		ON CONFLICT (user_id, chapter_id) DO UPDATE SET completed = $3, updated_at = NOW()`,
+		ON CONFLICT (user_id, chapter_id) DO UPDATE SET completed = $3,
+		last_done_at = CASE WHEN $3 THEN NOW() END, updated_at = NOW()`,
 		user.UserID, chapterId, req.Read,
 	)
 
@@ -1100,7 +1118,8 @@ func (h *Handler) MarkMangaRead(w http.ResponseWriter, r *http.Request) {
 	_, err := h.db.Exec(
 		`INSERT INTO manga_progress (user_id, chapter_id, media_item_id, completed, updated_at)
 		SELECT $1, id, media_item_id, $2, NOW() FROM manga_chapters WHERE media_item_id = $3
-		ON CONFLICT (user_id, chapter_id) DO UPDATE SET completed = $2, updated_at = NOW()`,
+		ON CONFLICT (user_id, chapter_id) DO UPDATE SET completed = $2,
+		last_done_at = CASE WHEN $2 THEN NOW() END, updated_at = NOW()`,
 		user.UserID, req.Read, mediaId,
 	)
 
@@ -1131,7 +1150,8 @@ func (h *Handler) MarkVolumeRead(w http.ResponseWriter, r *http.Request) {
 	_, err := h.db.Exec(
 		`INSERT INTO light_novel_progress (user_id, volume_id, media_item_id, completed, updated_at)
 		VALUES ($1, $2, (SELECT media_item_id FROM light_novel_volumes WHERE id = $2), $3, NOW())
-		ON CONFLICT (user_id, volume_id) DO UPDATE SET completed = $3, updated_at = NOW()`,
+		ON CONFLICT (user_id, volume_id) DO UPDATE SET completed = $3,
+		last_done_at = CASE WHEN $3 THEN NOW() END, updated_at = NOW()`,
 		user.UserID, volumeId, req.Read,
 	)
 
@@ -1161,7 +1181,8 @@ func (h *Handler) MarkLightNovelRead(w http.ResponseWriter, r *http.Request) {
 	_, err := h.db.Exec(
 		`INSERT INTO light_novel_progress (user_id, volume_id, media_item_id, completed, updated_at)
 		SELECT $1, id, media_item_id, $2, NOW() FROM light_novel_volumes WHERE media_item_id = $3
-		ON CONFLICT (user_id, volume_id) DO UPDATE SET completed = $2, updated_at = NOW()`,
+		ON CONFLICT (user_id, volume_id) DO UPDATE SET completed = $2,
+		last_done_at = CASE WHEN $2 THEN NOW() END, updated_at = NOW()`,
 		user.UserID, req.Read, mediaId,
 	)
 

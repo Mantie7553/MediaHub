@@ -298,6 +298,9 @@ func (s *Server) routes() {
 			r.Post("/collections/{id}/copy", collectionsHandler.SaveCopy)
 			r.Put("/me/media/{id}", listsHandler.Update)
 			r.Delete("/me/media/{id}", listsHandler.Delete)
+			// watching or reading a completed title again, by its media item id
+			r.Post("/me/rewatch/{id}", listsHandler.StartRewatch)
+			r.Delete("/me/rewatch/{id}", listsHandler.StopRewatch)
 			r.Put("/episodes/{id}/watched", listsHandler.UpdateProgress)
 			r.Put("/anime/{id}/watched", listsHandler.MarkShowWatched)
 			r.Put("/anime/{id}/seasons/{seasonNumber}/watched", listsHandler.MarkSeasonWatched)
