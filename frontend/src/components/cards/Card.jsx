@@ -66,7 +66,7 @@ export default function Card({item, userContentMap={}, onListChange, fluid=false
         </div>
         <div className="mt-2.5 px-0.5">
             <h3 className="text-sm font-medium leading-snug line-clamp-2 transition-colors group-hover:text-primary">{title}</h3>
-            {meta && <p className="mt-0.5 text-xs text-base-content/50 truncate">{meta}</p>}
+            {meta && <p className="mt-0.5 text-xs text-base-content/50 truncate" title={item.reason || undefined}>{meta}</p>}
         </div>
     </>
 
@@ -141,6 +141,8 @@ function mediaInfo(item) {
     // Continue cards come with where the user is up to
     if (item.progress_label != null) meta = item.progress_label
     if (item.progress_pct != null) progressPct = item.progress_pct
+    // For you cards say why they're recommended
+    if (item.reason) meta = item.reason
 
     return {meta, progressPct, path}
 }

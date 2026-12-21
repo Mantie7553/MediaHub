@@ -140,6 +140,58 @@ const discoveryQuery = `query ($page: Int, $perPage: Int, $type: MediaType, $for
   }
 }`
 
+// byGenreQuery is the GraphQL document used by ByGenre: the most popular entries of one genre
+const byGenreQuery = `query ($genre: String, $type: MediaType, $format: MediaFormat, $perPage: Int) {
+  Page(perPage: $perPage) {
+    media(genre: $genre, type: $type, format: $format, isAdult: false, sort: POPULARITY_DESC) {
+      id type format status
+      title { romaji english native }
+      description episodes chapters volumes
+      coverImage { large medium }
+      genres
+      studios { nodes { name } }
+      startDate { year month day }
+    }
+  }
+}`
+
+// Genres are the genres AniList sorts entries into, the only names ByGenre takes. Hentai is left
+// out: adult entries are never asked for
+var Genres = []string{
+	"Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy", "Horror", "Mahou Shoujo", "Mecha",
+	"Music", "Mystery", "Psychological", "Romance", "Sci-Fi", "Slice of Life", "Sports", "Supernatural",
+	"Thriller",
+}
+
+/*
+Function:	ByGenre
+Purpose:	the most popular entries of a type and format in one genre, adult ones left out
+Params:
+  - mediaType: "ANIME" or "MANGA"
+  - format: "TV", "MOVIE", "NOVEL", ... or "" for any
+  - genre: one of Genres
+  - perPage: at most 50
+*/
+func (c *AnilistClient) ByGenre(mediaType, format, genre string, perPage int) ([]Media, error) {
+	vars := map[string]any{"genre": genre, "type": mediaType, "perPage": min(max(perPage, 1), maxPerPage)}
+	if format != "" {
+		vars["format"] = format
+	}
+	var env struct {
+		Page struct {
+			Media []wireMedia `json:"media"`
+		} `json:"Page"`
+	}
+	if err := c.query(byGenreQuery, vars, &env); err != nil {
+		return nil, err
+	}
+	out := make([]Media, 0, len(env.Page.Media))
+	for _, m := range env.Page.Media {
+		out = append(out, m.toDomain())
+	}
+	return out, nil
+}
+
 /*
 Function:	Search
 Purpose:	Search Anilist for media of a given type matching the query

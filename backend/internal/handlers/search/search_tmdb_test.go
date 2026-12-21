@@ -107,3 +107,9 @@ func TestLoadTmdbDiscovery(t *testing.T) {
 		t.Error("a first page failing should fail the lists")
 	}
 }
+func (f fakeTmdb) Discover(kind string, genreIDs []int, page int) ([]tmdb.Item, error) {
+	if page > 1 {
+		return nil, nil
+	}
+	return f.lists[kind+"/discover"], nil
+}

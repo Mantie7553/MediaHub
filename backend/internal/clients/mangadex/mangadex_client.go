@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -119,6 +120,60 @@ func (c *MangaDexClient) Discovery(limit int) (*DiscoveryResult, error) {
 		Popular:  popular,
 		Latest:   latest,
 	}, nil
+}
+
+/*
+Function:	GenreTags
+Purpose:	MangaDex's genre tags (not its theme or format tags): each one's id by its English name
+*/
+func (c *MangaDexClient) GenreTags() (map[string]string, error) {
+	req, err := http.NewRequest("GET", c.config.BaseURL+"/manga/tag", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("mangadex returned %d", resp.StatusCode)
+	}
+	var result struct {
+		Data []Tag `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, tag := range result.Data {
+		if tag.Attributes.Group == "genre" && tag.Attributes.Name.En != "" {
+			out[tag.Attributes.Name.En] = tag.ID
+		}
+	}
+	return out, nil
+}
+
+/*
+Function:	ByTags
+Purpose:	the most followed manga with any of some tags
+Params:
+  - tagIDs: MangaDex tag ids, from GenreTags
+  - limit: how many, at most 100
+*/
+func (c *MangaDexClient) ByTags(tagIDs []string, limit int) ([]Manga, error) {
+	params := url.Values{}
+	for _, id := range tagIDs {
+		params.Add("includedTags[]", id)
+	}
+	params.Set("includedTagsMode", "OR")
+	params.Add("order[followedCount]", "desc")
+	params.Set("limit", strconv.Itoa(min(max(limit, 1), 100)))
+	for _, rating := range []string{"safe", "suggestive"} {
+		params.Add("contentRating[]", rating)
+	}
+	return c.fetch(params)
 }
 
 /*

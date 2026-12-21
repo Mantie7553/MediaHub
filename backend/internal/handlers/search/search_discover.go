@@ -359,6 +359,7 @@ func fromAnilist(media []anilist.Media, mediaType string) []SearchResult {
 			CoverImageURL:  m.CoverImage.Large,
 			Type:           mediaType,
 			TotalParts:     parts,
+			Genres:         m.Genres,
 		})
 	}
 	return out
@@ -394,6 +395,7 @@ func fromMangaDex(manga []mangadex.Manga) []SearchResult {
 			CoverImageURL:  coverURL,
 			Type:           "manga",
 			TotalParts:     knownCount(m.TotalChapters()),
+			Genres:         m.Genres(),
 		})
 	}
 	return out

@@ -321,6 +321,7 @@ func (s *Server) routes() {
 
 			// Search Handler endpoints
 			r.Get("/search", searchHandler.Search)
+			r.Get("/recommendations", searchHandler.ForYou)
 			r.Post("/search/save", searchHandler.Save)
 			r.Get("/music/yt-search", searchHandler.YTSearch)
 

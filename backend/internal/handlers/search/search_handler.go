@@ -33,6 +33,9 @@ type Handler struct {
 	musicSearches *cache.Memo[musicSearchResponse]
 	series        seriesLookup
 	tmdb          tmdbSource
+	// For you's genre lists, by type and genre, and MangaDex's genre tags
+	genres    *cache.Memo[[]SearchResult]
+	mangaTags *cache.Memo[map[string]string]
 }
 
 // what Save needs to know of anime series: arr.Shows, or a stand-in in tests
@@ -50,6 +53,8 @@ func NewHandler(db *sql.DB) *Handler {
 		musicSearches: newMusicSearchCache(),
 		series:        arr.AnimeShows(),
 		tmdb:          tmdb.NewClient(),
+		genres:        newGenreCache(),
+		mangaTags:     newTagCache(),
 	}
 }
 
@@ -66,6 +71,8 @@ type SearchResult struct {
 	TvdbID int `json:"tvdb_id,omitempty"`
 	// how many seasons the series has, for a result that stands for several AniList entries
 	Seasons int `json:"seasons,omitempty"`
+	// the genres the source gives it, as the source names them: for recommendations, not sent
+	Genres []string `json:"-"`
 }
 
 type saveRequest struct {

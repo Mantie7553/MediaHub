@@ -21,6 +21,7 @@ type tmdbSource interface {
 	List(kind, list string, page int) ([]tmdb.Item, error)
 	Search(kind, query string) ([]tmdb.Item, error)
 	Details(kind string, id int) (tmdb.Details, error)
+	Discover(kind string, genreIDs []int, page int) ([]tmdb.Item, error)
 }
 
 // how many of TMDB's pages of 20 each Discover list reads
@@ -85,6 +86,7 @@ func fromTmdb(items []tmdb.Item, mediaType string) []SearchResult {
 			Title:          it.DisplayTitle(),
 			CoverImageURL:  it.PosterURL(),
 			Type:           mediaType,
+			Genres:         it.Genres(tmdbKind(mediaType)),
 		})
 	}
 	return out
