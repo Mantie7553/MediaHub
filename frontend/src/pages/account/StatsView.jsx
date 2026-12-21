@@ -1,4 +1,4 @@
-import { Clapperboard, Disc3, Headphones, Mic2, Clock3, Trophy } from "lucide-react"
+import { Clapperboard, Disc3, Headphones, Mic2, Clock3, Repeat, Trophy } from "lucide-react"
 import { useSearchParams } from "react-router-dom"
 import SegmentedTabs from "../../components/SegmentedTabs"
 import SectionHeader from "../../components/layout/SectionHeader"
@@ -143,6 +143,15 @@ function Report({ report, kind, rangeLabel }) {
                 <ColumnChart title="Plays" unit="hours" color="bg-secondary"
                     data={report.listening_hours.map((value, hour) => ({ key: hour, label: `${hour}:00`, value }))}/>
             </Panel>}
+
+            {!music && report.revisited?.length > 0 && <RankedList title="Most revisited" icon={Repeat} covers
+                description="Times finished, all time. Set past rewatches from a title's list entry."
+                empty="Nothing finished twice yet"
+                rows={report.revisited.map(t => ({
+                    key: t.id, title: t.title, to: statsLink(t), cover: t.cover_image_url,
+                    subtitle: kind === "all" ? typeLabels[t.type] : undefined,
+                    value: `${t.times.toLocaleString()}×`,
+                }))}/>}
 
             <RatingChart ratings={report.ratings}/>
             <ProgressPanel statusCounts={report.statuses} inProgress={report.in_progress}/>

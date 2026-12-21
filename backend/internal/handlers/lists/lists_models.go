@@ -20,6 +20,8 @@ type updateRequest struct {
 	Status   utils.Optional[string] `json:"status"`
 	Rating   utils.Optional[int]    `json:"rating"`
 	Progress *int                   `json:"progress"`
+	// times watched or read again after the first, set by hand for ones before they were counted
+	RepeatCount *int `json:"repeat_count"`
 }
 
 // ratings run from 1 to 10, nil is no rating
@@ -54,6 +56,10 @@ type UserMediaEntry struct {
 	ProgressTotalKnown *bool `json:"progress_total_known"`
 	// an anime film, which users can keep off the Movies page
 	IsAnime bool `json:"is_anime"`
+	// times watched or read again after the first
+	RepeatCount int `json:"repeat_count"`
+	// when the rewatch or reread under way began, null when there isn't one
+	RunStartedAt *time.Time `json:"run_started_at"`
 }
 
 type progressRequest struct {

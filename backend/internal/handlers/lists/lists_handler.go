@@ -3,6 +3,7 @@ package lists
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/Mantie7553/MediaHub/backend/internal/platform/auth"
@@ -117,7 +118,7 @@ func (h *Handler) GetAll(w http.ResponseWriter, r *http.Request) {
 		-- how far through its parts: the files done, or the count given when that's further
 		GREATEST(parts.done, COALESCE(ums.progress_count, 0)),
 		GREATEST(parts.files, parts.source), parts.source > 0,
-		mi.is_anime
+		mi.is_anime, ums.repeat_count, ums.run_started_at
 	FROM user_media_status ums
 	JOIN media_items mi ON mi.id = ums.media_item_id
 	LEFT JOIN music_metadata mm ON mm.media_item_id = mi.id
@@ -176,7 +177,7 @@ func (h *Handler) GetAll(w http.ResponseWriter, r *http.Request) {
 		a.artist,
 		NULL, NULL, NULL,
 		NULL, NULL, NULL,
-		false
+		false, ums.repeat_count, NULL::timestamptz
 	FROM user_media_status ums
 	JOIN albums a ON a.id = ums.album_id
 	WHERE ums.user_id = $1 AND ums.album_id IS NOT NULL`
@@ -195,6 +196,7 @@ func (h *Handler) GetAll(w http.ResponseWriter, r *http.Request) {
 			&item.ReleaseDate, &item.ExternalID, &item.ExternalSource, &item.Artist,
 			&item.ActiveSeason, &item.SeasonWatched, &item.SeasonTotal,
 			&item.ProgressCount, &item.ProgressTotal, &item.ProgressTotalKnown, &item.IsAnime,
+			&item.RepeatCount, &item.RunStartedAt,
 		)
 		if utils.InternalError(w, err) {
 			return
@@ -244,6 +246,10 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		utils.Error(w, http.StatusBadRequest, "rating must be 1 to 10")
 		return
 	}
+	if req.RepeatCount != nil && (*req.RepeatCount < 0 || *req.RepeatCount > maxRepeats) {
+		utils.Error(w, http.StatusBadRequest, fmt.Sprintf("repeat_count must be 0 to %d", maxRepeats))
+		return
+	}
 	// nil keeps the saved status (the column is an enum, so "" can't stand in for "unchanged")
 	status := req.Status.Value
 
@@ -253,7 +259,8 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
-	// do the update; a status or rating left out keeps the one saved
+	// do the update; a status, rating or repeat count left out keeps the one saved. Moving off
+	// completed gives up a rewatch under way
 	var mediaStatusId string
 	var mediaItemID sql.NullString
 	err = tx.QueryRow(
@@ -261,10 +268,12 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		SET status = COALESCE($1, status),
 			rating = CASE WHEN $2 THEN $3 ELSE rating END,
 			rating_is_set = CASE WHEN $2 THEN $3::int IS NOT NULL ELSE rating_is_set END,
+			repeat_count = COALESCE($6, repeat_count),
+			run_started_at = CASE WHEN COALESCE($1, status) = 'completed' THEN run_started_at END,
 			updated_at = NOW()
 		WHERE id = $4 AND user_id = $5
 		RETURNING id, media_item_id`,
-		status, req.Rating.Set, req.Rating.Value, entryID, user.UserID,
+		status, req.Rating.Set, req.Rating.Value, entryID, user.UserID, req.RepeatCount,
 	).Scan(&mediaStatusId, &mediaItemID)
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -367,7 +376,7 @@ func (h *Handler) UpdateProgress(w http.ResponseWriter, r *http.Request) {
 		`INSERT INTO user_anime_progress (user_id, episode_id, watched, watched_at)
 		VALUES ($1, $2, $3, NOW())
 		ON CONFLICT (user_id, episode_id) 
-		DO UPDATE SET watched = $3, watched_at = NOW()
+		DO UPDATE SET watched = $3, watched_at = NOW(), last_done_at = CASE WHEN $3 THEN NOW() END
 		RETURNING id`,
 		user.UserID, episodeID, req.Watched,
 	).Scan(&progressID)
@@ -405,7 +414,7 @@ func (h *Handler) MarkSeasonWatched(w http.ResponseWriter, r *http.Request) {
 		FROM episodes e 
 		WHERE e.media_item_id = $3 AND e.season_number = $4 
 		ON CONFLICT (user_id, episode_id) 
-		DO UPDATE SET watched = $2, watched_at = NOW()`,
+		DO UPDATE SET watched = $2, watched_at = NOW(), last_done_at = CASE WHEN $2 THEN NOW() END`,
 		user.UserID, req.Watched, id, seasonNumber,
 	)
 
@@ -438,7 +447,7 @@ func (h *Handler) MarkShowWatched(w http.ResponseWriter, r *http.Request) {
 		FROM episodes e 
 		WHERE e.media_item_id = $3
 		ON CONFLICT (user_id, episode_id) 
-		DO UPDATE SET watched = $2, watched_at = NOW()`,
+		DO UPDATE SET watched = $2, watched_at = NOW(), last_done_at = CASE WHEN $2 THEN NOW() END`,
 		user.UserID, req.Watched, id,
 	)
 
@@ -481,4 +490,52 @@ func (h *Handler) GetProgress(w http.ResponseWriter, r *http.Request) {
 		"progress_total":       parts.Total(),
 		"progress_total_known": parts.Source > 0,
 	})
+}
+
+// the most times a title can be set as watched or read again
+const maxRepeats = 999
+
+/*
+Function:	StartRewatch
+Purpose:	Begin watching or reading a completed title again: it stays completed, shows on the
+Continue row again, and counts once every part is finished again (a movie: watched into its
+credits). One already under way carries on. 409 for a title that isn't completed on the list
+Params:
+  - w: http response writer to respond to the front end
+  - r: http request with the media item id in the URL
+*/
+func (h *Handler) StartRewatch(w http.ResponseWriter, r *http.Request) {
+	user := auth.GetUser(r)
+	id, ok := utils.UUIDParam(w, r, "id")
+	if !ok {
+		return
+	}
+	started, err := tracking.StartRun(h.db, user.UserID, id)
+	if errors.Is(err, tracking.ErrNotCompleted) {
+		utils.Error(w, http.StatusConflict, err.Error())
+		return
+	}
+	if utils.InternalError(w, err) {
+		return
+	}
+	utils.JSON(w, map[string]any{"run_started_at": started})
+}
+
+/*
+Function:	StopRewatch
+Purpose:	Stop watching or reading a title again without counting it
+Params:
+  - w: http response writer to respond to the front end
+  - r: http request with the media item id in the URL
+*/
+func (h *Handler) StopRewatch(w http.ResponseWriter, r *http.Request) {
+	user := auth.GetUser(r)
+	id, ok := utils.UUIDParam(w, r, "id")
+	if !ok {
+		return
+	}
+	if utils.InternalError(w, tracking.StopRun(h.db, user.UserID, id)) {
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

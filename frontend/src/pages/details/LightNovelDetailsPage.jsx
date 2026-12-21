@@ -28,6 +28,8 @@ import { userIsAdmin } from "../../utils/auth";
 import useSort from "../../hooks/useSort";
 import { sortItems } from "../../utils/sort";
 import { partSorts } from "../../utils/sortOptions";
+import useRewatch from "../../hooks/useRewatch";
+import { doneNow, novelStart } from "../../utils/revisit";
 
 // oldest to newest by number, or the other way, or what's left to do first
 const volumeSorts = partSorts("Unread");
@@ -39,6 +41,7 @@ export default function LightNovelDetailsPage() {
     const { item: ln, loading, error, notFound, refetch } = useMediaItem(id);
     const userEntry = userContentMap[id];
     const rating = useRating(userEntry, !listLoading, ln?.title, refresh);
+    const rewatch = useRewatch(userEntry, id, ln?.type, refresh);
     const removeEntry = useRemoveFromList(userEntry, refresh);
     const [readVolumes, setReadVolumes] = useState(new Set());
     const [scrollPosition, setScrollPosition] = useState({});
@@ -83,6 +86,8 @@ export default function LightNovelDetailsPage() {
                 setReadVolumes(next);
                 // the server moves the list status along with what's read
                 refresh();
+                // during a reread the volumes' finish times move too
+                if (rewatch.runStartedAt) refetch(false);
             })
             .catch(err => toast.error(err, "Could not update the volume"));
         // a position with no anchor clears the old one and the bookmark, the reader opens from this
@@ -98,6 +103,7 @@ export default function LightNovelDetailsPage() {
             .then(() => {
                 setReadVolumes(read ? new Set(ln.metadata.volumes.map(v => v.id)) : new Set());
                 refresh();
+                if (rewatch.runStartedAt) refetch(false);
                 const newScrollPositions = {};
                 ln.metadata.volumes.forEach(v => {
                     newScrollPositions[v.id] = read ? 1 : 0;
@@ -119,9 +125,12 @@ export default function LightNovelDetailsPage() {
     const volumes = ln.metadata.volumes ?? [];
     const read = volume => openViewer(navigate, `/light-novels/${id}/volumes/${volume.id}/read`);
     const volumeName = volume => volume.title ?? `Volume ${volume.volume_number}`;
-    // the first volume not read yet is where the user is up to
-    const nextVolume = volumes.find(v => !readVolumes.has(v.id));
-    const nextStarted = nextVolume && (scrollPosition[nextVolume.id] ?? 0) > 0;
+    // the first volume not read yet is where the user is up to; on a reread, the first not read
+    // again since it began
+    const nextVolume = volumes.find(v => !doneNow(readVolumes.has(v.id), v.last_done_at, rewatch.runStartedAt));
+    const nextStarted = nextVolume && novelStart({ pct: scrollPosition[nextVolume.id] ?? 0, bookmark: nextVolume.bookmark_block }).pct > 0;
+    // a completed light novel starts a reread, which brings it back to Continue reading and counts
+    const readAgain = () => rewatch.start().then(() => read(volumes[0]));
 
     return (
         <div className="flex flex-col gap-8">
@@ -133,12 +142,14 @@ export default function LightNovelDetailsPage() {
                     ln.metadata.author && `by ${ln.metadata.author}`,
                     ln.release_date && Format.year(ln.release_date),
                     volumes.length > 0 && `${volumes.length} ${volumes.length === 1 ? "volume" : "volumes"}`,
+                    rewatch.times,
                 ]}
+                badges={rewatch.badge}
                 genres={ln.metadata.genres ?? []}
                 description={ln.description}
                 html
                 primary={volumes.length === 0 ? isAdmin && <NovelSiteButton title={ln.title} className="btn btn-primary btn-lg shadow-glow px-6 gap-2"/>
-                    : <button className="btn btn-primary btn-lg shadow-glow px-6" onClick={() => read(nextVolume ?? volumes[0])}>
+                    : <button className="btn btn-primary btn-lg shadow-glow px-6" onClick={() => nextVolume ? read(nextVolume) : readAgain()}>
                     <BookOpen size={18}/>
                     {nextVolume
                         ? `${nextStarted ? "Continue" : readVolumes.size > 0 ? "Read" : "Start reading"} Vol. ${nextVolume.volume_number}`
@@ -159,6 +170,7 @@ export default function LightNovelDetailsPage() {
                         <ActionMenuItem icon={ListPlus} label="Add to a collection…" onClick={() => picker.open({ id, type: ln.type, title: ln.title })}/>
                         <ActionMenuItem icon={CheckCheck} label="Mark all read" onClick={() => markAll(true)}/>
                         <ActionMenuItem icon={Undo2} label="Mark all unread" onClick={() => markAll(false)}/>
+                        {rewatch.menuItem}
                         {isAdmin && <>
                             <ActionMenuItem icon={PencilLine} label="Edit details…" onClick={() => editRef.current.showModal()}/>
                             <ActionMenuItem icon={Upload} label="Add volume files…" onClick={() => uploadRef.current.showModal()}/>

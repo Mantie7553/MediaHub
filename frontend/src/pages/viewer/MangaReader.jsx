@@ -10,6 +10,7 @@ import { exitViewer, switchViewer } from "../../utils/navigation";
 import ReaderToolbar from "../../components/ReaderToolbar";
 import useDocumentTitle from "../../hooks/useDocumentTitle";
 import useReadingTime from "../../hooks/useReadingTime";
+import { mangaStartPage } from "../../utils/revisit";
 
 export default function MangaReader() {
     const { id, chapterId } = useParams();
@@ -32,7 +33,8 @@ function MangaReaderInner({ id, chapterId, chapter, chapters, title }) {
     useDocumentTitle(`${title} · Ch. ${chapter.chapter_number}`);
     const navigate = useNavigate();
     const location = useLocation();
-    const initialPage = chapter?.last_page_read ?? 0;
+    // a chapter read to the end opens on its first page again, so going back to it rereads it
+    const initialPage = mangaStartPage(chapter);
     const totalPages = chapter?.page_count ?? 0;
     const { currentPage, setCurrentPage, imageSrc, loading, error, refetch } = usePages(id, chapterId, initialPage, totalPages);
     const pagesSinceLastSave = useRef(0);

@@ -16,6 +16,7 @@ import { sanitizeHtml } from "../../utils/sanitize"
 import {
     BLOCK_SELECTOR, anchorAtTop, blockBelow, bookmarkBlockForTap, getBlocks, savedPositionKey, scrollToAnchor,
 } from "../../utils/readerAnchor"
+import { novelStart } from "../../utils/revisit"
 
 // how long opening waits for the images above the reading position before showing the page
 const IMAGE_WAIT_MS = 1500
@@ -45,12 +46,13 @@ function LightNovelReaderInner({ id, volumeId, volume, volumes, title }) {
     useDocumentTitle(`${title} · Vol. ${volume.volume_number}`);
     const navigate = useNavigate();
     const location = useLocation();
-    // where to open: the last save in this tab beats the title's data, which can be from before it
-    const [start] = useState(() => getCached(savedPositionKey(volumeId)) ?? {
+    // where to open: the last save in this tab beats the title's data, which can be from before it.
+    // A volume read to the end opens at the top again, so going back to it rereads it
+    const [start] = useState(() => novelStart(getCached(savedPositionKey(volumeId)) ?? {
         pct: volume.scroll_position ?? 0,
         anchor: volume.anchor_block != null ? { block: volume.anchor_block, char: volume.anchor_char ?? 0 } : null,
         bookmark: volume.bookmark_block ?? null,
-    });
+    }));
     const hasStart = start.bookmark != null || start.anchor != null || start.pct > 0;
 
     const { data: content, loading, error, reload } = useApi(`/light-novels/${id}/volumes/${volumeId}/content`);

@@ -24,16 +24,25 @@ continueQuery finds every title the user has started and not finished, newest ac
 Each branch reads the progress tables directly, so a title doesn't have to be on the user's list,
 but one they marked completed or dropped is left out. The rules match the details pages: a video
 counts as started after 30 seconds and as finished within its last 2 minutes (credits), and an
-episode, chapter or volume without a file can't be next
+episode, chapter or volume without a file can't be next.
+
+A completed title being watched or read again (runs) is back in: only what was finished or read
+since the run began counts, so it goes through from the start again
 */
 const continueQuery = `
-WITH finished_episodes AS (
+WITH runs AS (
+	SELECT media_item_id, run_started_at FROM user_media_status
+	WHERE user_id = $1 AND media_item_id IS NOT NULL AND run_started_at IS NOT NULL
+),
+finished_episodes AS (
 	SELECT e.id, e.media_item_id
 	FROM episodes e
+	LEFT JOIN runs r ON r.media_item_id = e.media_item_id
 	LEFT JOIN user_anime_progress uap ON uap.episode_id = e.id AND uap.user_id = $1
 	LEFT JOIN user_episode_progress uep ON uep.episode_id = e.id AND uep.user_id = $1
-	WHERE uap.watched IS TRUE
-		OR (uep.duration_secs > 0 AND uep.position_secs >= uep.duration_secs - 120)
+	WHERE (uap.watched IS TRUE AND (r.run_started_at IS NULL OR uap.last_done_at >= r.run_started_at))
+		OR (uep.duration_secs > 0 AND uep.position_secs >= uep.duration_secs - 120
+			AND (r.run_started_at IS NULL OR uep.updated_at >= r.run_started_at))
 ),
 progress AS (
 	-- series (anime or tv, told apart below): the first episode not finished yet
@@ -49,7 +58,8 @@ progress AS (
 		SELECT e.media_item_id,
 			MAX(GREATEST(
 				CASE WHEN uap.watched THEN uap.watched_at END,
-				CASE WHEN uep.position_secs > 30 THEN uep.updated_at END)) AS last_activity,
+				CASE WHEN uep.position_secs > 30 THEN uep.updated_at END,
+				r.run_started_at)) AS last_activity,
 			COUNT(fe.id) FILTER (WHERE e.file_path IS NOT NULL) AS done,
 			COUNT(*) FILTER (WHERE e.file_path IS NOT NULL) AS total,
 			COUNT(DISTINCT e.season_number) AS seasons,
@@ -58,6 +68,7 @@ progress AS (
 		LEFT JOIN user_anime_progress uap ON uap.episode_id = e.id AND uap.user_id = $1
 		LEFT JOIN user_episode_progress uep ON uep.episode_id = e.id AND uep.user_id = $1
 		LEFT JOIN finished_episodes fe ON fe.id = e.id
+		LEFT JOIN runs r ON r.media_item_id = e.media_item_id
 		WHERE e.media_item_id IN (
 			SELECT e2.media_item_id FROM episodes e2
 			JOIN user_anime_progress uap2 ON uap2.episode_id = e2.id AND uap2.user_id = $1 AND uap2.watched
@@ -95,19 +106,26 @@ progress AS (
 		(SELECT mc.chapter_number::text FROM manga_chapters mc
 			LEFT JOIN manga_progress mp ON mp.chapter_id = mc.id AND mp.user_id = $1
 			WHERE mc.media_item_id = last.media_item_id AND mc.file_path IS NOT NULL
-				AND mp.completed IS NOT TRUE AND mc.chapter_number > last.chapter_number
+				AND NOT (mp.completed IS TRUE AND (last.run_started_at IS NULL OR mp.last_done_at >= last.run_started_at))
+				AND mc.chapter_number > last.chapter_number
 			ORDER BY mc.chapter_number LIMIT 1),
 		(SELECT mm.total_chapters::bigint FROM manga_metadata mm WHERE mm.media_item_id = last.media_item_id), NULL
 	FROM (
+		-- on a reread, only a chapter opened since it began, and finished only if read again
 		SELECT DISTINCT ON (mp.media_item_id) mp.media_item_id, mp.updated_at, mp.last_page_read,
-			COALESCE(mp.completed, false) AS completed, mc.chapter_number
+			COALESCE(mp.completed AND (r.run_started_at IS NULL OR mp.last_done_at >= r.run_started_at), false) AS completed,
+			mc.chapter_number, r.run_started_at
 		FROM manga_progress mp
 		JOIN manga_chapters mc ON mc.id = mp.chapter_id
+		LEFT JOIN runs r ON r.media_item_id = mp.media_item_id
 		WHERE mp.user_id = $1 AND mp.updated_at IS NOT NULL
+			AND (r.run_started_at IS NULL OR mp.updated_at >= r.run_started_at)
 		ORDER BY mp.media_item_id, mp.updated_at DESC
 	) last
 	JOIN LATERAL (
-		SELECT COUNT(*) FILTER (WHERE mp.completed) AS done, COUNT(*) AS total
+		SELECT COUNT(*) FILTER (WHERE mp.completed
+				AND (last.run_started_at IS NULL OR mp.last_done_at >= last.run_started_at)) AS done,
+			COUNT(*) AS total
 		FROM manga_chapters mc
 		LEFT JOIN manga_progress mp ON mp.chapter_id = mc.id AND mp.user_id = $1
 		WHERE mc.media_item_id = last.media_item_id AND mc.file_path IS NOT NULL
@@ -122,19 +140,26 @@ progress AS (
 		(SELECT lv.volume_number::text FROM light_novel_volumes lv
 			LEFT JOIN light_novel_progress lp ON lp.volume_id = lv.id AND lp.user_id = $1
 			WHERE lv.media_item_id = last.media_item_id AND lv.file_path IS NOT NULL
-				AND lp.completed IS NOT TRUE AND lv.volume_number > last.volume_number
+				AND NOT (lp.completed IS TRUE AND (last.run_started_at IS NULL OR lp.last_done_at >= last.run_started_at))
+				AND lv.volume_number > last.volume_number
 			ORDER BY lv.volume_number LIMIT 1),
 		(SELECT lm.total_volumes::bigint FROM light_novel_metadata lm WHERE lm.media_item_id = last.media_item_id), NULL
 	FROM (
+		-- on a reread, only a volume opened since it began, and finished only if read again
 		SELECT DISTINCT ON (lp.media_item_id) lp.media_item_id, lp.updated_at, lp.scroll_position,
-			lp.completed, lv.volume_number
+			COALESCE(lp.completed AND (r.run_started_at IS NULL OR lp.last_done_at >= r.run_started_at), false) AS completed,
+			lv.volume_number, r.run_started_at
 		FROM light_novel_progress lp
 		JOIN light_novel_volumes lv ON lv.id = lp.volume_id
+		LEFT JOIN runs r ON r.media_item_id = lp.media_item_id
 		WHERE lp.user_id = $1
+			AND (r.run_started_at IS NULL OR lp.updated_at >= r.run_started_at)
 		ORDER BY lp.media_item_id, lp.updated_at DESC
 	) last
 	JOIN LATERAL (
-		SELECT COUNT(*) FILTER (WHERE lp.completed) AS done, COUNT(*) AS total
+		SELECT COUNT(*) FILTER (WHERE lp.completed
+				AND (last.run_started_at IS NULL OR lp.last_done_at >= last.run_started_at)) AS done,
+			COUNT(*) AS total
 		FROM light_novel_volumes lv
 		LEFT JOIN light_novel_progress lp ON lp.volume_id = lv.id AND lp.user_id = $1
 		WHERE lv.media_item_id = last.media_item_id AND lv.file_path IS NOT NULL
@@ -143,9 +168,9 @@ progress AS (
 SELECT k.kind, mi.id, mi.title, mi.cover_image_url, mi.release_date, mi.external_id, mi.external_source, p.last_activity,
 	p.position_secs, p.duration_secs, p.done, p.total, p.season, p.seasons, p.number,
 	p.page, p.scroll, p.completed, p.next_number, p.source_total, p.season_total,
-	-- the count the user gave, for titles on their list
+	-- the count the user gave, for titles on their list; a rewatch goes by what it got through
 	(SELECT ums.progress_count FROM user_media_status ums
-		WHERE ums.user_id = $1 AND ums.media_item_id = p.media_item_id),
+		WHERE ums.user_id = $1 AND ums.media_item_id = p.media_item_id AND ums.run_started_at IS NULL),
 	mi.is_anime
 FROM progress p
 JOIN media_items mi ON mi.id = p.media_item_id
@@ -155,7 +180,7 @@ WHERE p.last_activity IS NOT NULL
 	AND NOT EXISTS (
 		SELECT 1 FROM user_media_status ums
 		WHERE ums.user_id = $1 AND ums.media_item_id = p.media_item_id
-			AND ums.status IN ('completed', 'dropped'))
+			AND ums.status IN ('completed', 'dropped') AND ums.run_started_at IS NULL)
 ORDER BY p.last_activity DESC
 LIMIT $2`
 

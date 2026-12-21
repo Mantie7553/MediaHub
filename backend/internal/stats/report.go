@@ -22,6 +22,7 @@ func Build(q Querier, s Scope, kind string, r Range, now time.Time, zone string)
 	}
 	if len(s.Kinds) == 0 {
 		rep.TopTitles, rep.Genres, rep.InProgress = []TitleStat{}, []GenreStat{}, []ProgressTitle{}
+		rep.Revisited = []RevisitedTitle{}
 		rep.Ratings = Ratings{Counts: make([]int, 10), Top: []RatedTitle{}}
 		rep.Statuses = map[string]int{}
 		rep.Activity = Activity{Bucket: r.Bucket(), Points: []ActivityPoint{}}
@@ -48,6 +49,9 @@ func Build(q Querier, s Scope, kind string, r Range, now time.Time, zone string)
 		return rep, err
 	}
 	if rep.InProgress, err = inProgress(q, s); err != nil {
+		return rep, err
+	}
+	if rep.Revisited, err = revisited(q, s); err != nil {
 		return rep, err
 	}
 	if rep.Activity, err = activity(q, s, r.Bucket(), now); err != nil {

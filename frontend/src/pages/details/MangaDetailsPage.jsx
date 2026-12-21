@@ -28,6 +28,8 @@ import { userIsAdmin } from "../../utils/auth";
 import useSort from "../../hooks/useSort";
 import { sortItems } from "../../utils/sort";
 import { partSorts } from "../../utils/sortOptions";
+import useRewatch from "../../hooks/useRewatch";
+import { doneNow, mangaStartPage } from "../../utils/revisit";
 
 // oldest to newest by number, or the other way, or what's left to do first
 const chapterSorts = partSorts("Unread");
@@ -40,6 +42,7 @@ export default function MangaDetailsPage() {
     const userEntry = userContentMap[id];
     const wishlisted = useWishlistStore(state => state.keys.has(id));
     const rating = useRating(userEntry, !listLoading, manga?.title, refresh);
+    const rewatch = useRewatch(userEntry, id, manga?.type, refresh);
     const removeEntry = useRemoveFromList(userEntry, refresh);
     const [readChapters, setReadChapters] = useState(new Set());
     const [pageProgress, setPageProgress] = useState({});
@@ -101,6 +104,8 @@ export default function MangaDetailsPage() {
                 setReadChapters(next);
                 // the server moves the list status along with what's read
                 refresh();
+                // during a reread the chapters' finish times move too
+                if (rewatch.runStartedAt) refetch(false);
             })
             .catch(err => toast.error(err, "Could not update the chapter"));
         api.put(`/manga/${id}/chapters/${chapter.id}/progress`,
@@ -115,6 +120,7 @@ export default function MangaDetailsPage() {
             .then(() => {
                 setReadChapters(read ? new Set(manga.metadata.chapters.map(c => c.id)) : new Set());
                 refresh();
+                if (rewatch.runStartedAt) refetch(false);
                 const newPageProgress = {};
                 manga.metadata.chapters.forEach(c => { newPageProgress[c.id] = read ? (c.page_count - 1) : 0; });
                 setPageProgress(newPageProgress);
@@ -142,9 +148,12 @@ export default function MangaDetailsPage() {
     const chapters = manga.metadata.chapters ?? [];
     const read = chapter => openViewer(navigate, `/manga/${id}/chapters/${chapter.id}/read`);
     const chapterName = chapter => chapter.title ?? `Chapter ${chapter.chapter_number}`;
-    // the first chapter not read yet is where the user is up to
-    const nextChapter = chapters.find(c => !readChapters.has(c.id));
-    const nextStarted = nextChapter && (pageProgress[nextChapter.id] ?? 0) > 0;
+    // the first chapter not read yet is where the user is up to; on a reread, the first not
+    // read again since it began
+    const nextChapter = chapters.find(c => !doneNow(readChapters.has(c.id), c.last_done_at, rewatch.runStartedAt));
+    const nextStarted = nextChapter && mangaStartPage({ last_page_read: pageProgress[nextChapter.id], page_count: nextChapter.page_count }) > 0;
+    // a completed manga starts a reread, which brings it back to Continue reading and counts
+    const readAgain = () => rewatch.start().then(() => read(chapters[0]));
 
     return (
         <div className="flex flex-col gap-8">
@@ -152,15 +161,19 @@ export default function MangaDetailsPage() {
                 cover={{ src: newCover ?? manga.cover_image_url, source: manga.external_source }}
                 eyebrow="Manga"
                 title={manga.title}
-                badges={manga.metadata.status && <StatusPill label={manga.metadata.status} tone={mangaBadge(manga.metadata.status)?.replace("badge-", "")}/>}
+                badges={(manga.metadata.status || rewatch.badge) && <>
+                    {manga.metadata.status && <StatusPill label={manga.metadata.status} tone={mangaBadge(manga.metadata.status)?.replace("badge-", "")}/>}
+                    {rewatch.badge}
+                </>}
                 meta={[
                     manga.metadata.author && `by ${manga.metadata.author}`,
                     manga.metadata.total_chapters && `${manga.metadata.total_chapters} chapters`,
+                    rewatch.times,
                     chapters.length > 0 && `${chapters.length} downloaded`,
                 ]}
                 genres={manga.metadata.genres ?? []}
                 description={manga.description}
-                primary={chapters.length > 0 && <button className="btn btn-primary btn-lg shadow-glow px-6" onClick={() => read(nextChapter ?? chapters[0])}>
+                primary={chapters.length > 0 && <button className="btn btn-primary btn-lg shadow-glow px-6" onClick={() => nextChapter ? read(nextChapter) : readAgain()}>
                     <BookOpen size={18}/>
                     {nextChapter
                         ? `${nextStarted ? "Continue" : readChapters.size > 0 ? "Read" : "Start reading"} Ch. ${nextChapter.chapter_number}`
@@ -182,6 +195,7 @@ export default function MangaDetailsPage() {
                         <ActionMenuItem icon={ListPlus} label="Add to a collection…" onClick={() => picker.open({ id, type: manga.type, title: manga.title })}/>
                         <ActionMenuItem icon={CheckCheck} label="Mark all read" onClick={() => markAll(true)}/>
                         <ActionMenuItem icon={Undo2} label="Mark all unread" onClick={() => markAll(false)}/>
+                        {rewatch.menuItem}
                         {isAdmin && <>
                             <ActionMenuItem icon={PencilLine} label="Edit details…" onClick={() => editRef.current.showModal()}/>
                             {checkSources && <ActionMenuItem icon={RefreshCw} label={`Check ${checkSources} for new chapters`} onClick={handleCheck}/>}

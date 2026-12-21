@@ -7,11 +7,15 @@ import { WISHLIST_TYPES } from "../../utils/wishlist";
 import WishlistButton from "../WishlistButton";
 import NovelSiteButton from "../NovelSiteButton";
 import { userIsAdmin } from "../../utils/auth";
+import { timesHeading } from "../../utils/revisit";
+
+// the most times the dialog lets a title be counted as finished
+const MAX_TIMES = 100;
 
 /**
  * Add a title to the user's list or edit its entry
- * @param {function} onConfirm called with { status, score, progress }; progress is undefined
- *  unless it was changed, so chapters read out of order aren't redone
+ * @param {function} onConfirm called with { status, score, progress, repeat_count }; progress and
+ *  repeat_count are undefined unless changed, so chapters read out of order aren't redone
  * @param {object} initialValues the user's list entry, when the title is already on their list
  * @param {function} onRemove takes the title off the user's list, shown for titles on it
  * @param {function} onDelete admins: opens the permanent delete confirmation
@@ -26,6 +30,8 @@ export default function AddToListModal({item, onConfirm, dialogRef, initialValue
     const [score, setScore] = useState(initialValues?.rating ?? 0);
     // null until the user moves the wheel, so it follows the numbers as they load
     const [progress, setProgress] = useState(null);
+    // times finished, from 1; null until the user moves the wheel
+    const [times, setTimes] = useState(null);
     // how far through the title the server says the user is, fetched each time the dialog opens
     const [fetched, setFetched] = useState(null);
 
@@ -36,6 +42,7 @@ export default function AddToListModal({item, onConfirm, dialogRef, initialValue
         setStatus(initialValues?.status ?? 'planned');
         setScore(initialValues?.rating ?? 0);
         setProgress(null);
+        setTimes(null);
     }
 
     // titles in the library, on the user's list or not (Continue and library rows don't carry
@@ -58,6 +65,12 @@ export default function AddToListModal({item, onConfirm, dialogRef, initialValue
     const startProgress = info?.progress_count ?? 0;
     const shownProgress = progress ?? startProgress;
     const progressChanged = progress !== null && progress !== startProgress;
+
+    // how many times a completed title on the list was finished, for ones before they were counted
+    const timesLabel = timesHeading(type);
+    const startTimes = (initialValues?.repeat_count ?? 0) + 1;
+    const showTimes = !!initialValues && !!timesLabel && status === "completed";
+    const timesChanged = times !== null && times !== startTimes;
 
     // the status only tracks a title; the wishlist button beside it is what asks for it to be
     // downloaded, and never changes the status
@@ -110,13 +123,23 @@ export default function AddToListModal({item, onConfirm, dialogRef, initialValue
                     <WheelPicker value={shownProgress} onChange={setProgress} max={range.max} label={partsLabel(type)}/>
                 </section>
             )}
+            {showTimes && (
+                <section>
+                    <h4 className="text-xs font-medium text-base-content/80 uppercase tracking-wide mb-1">{timesLabel}</h4>
+                    <WheelPicker value={times ?? startTimes} onChange={setTimes} min={1} max={Math.max(MAX_TIMES, startTimes)} label={timesLabel}/>
+                </section>
+            )}
             <section>
                 <h4 className="text-xs font-medium text-base-content/80 uppercase tracking-wide mb-1">Score</h4>
                 <WheelPicker value={score} onChange={setScore} max={10} unsetValue={0} label="Score out of 10"/>
             </section>
             <section className="flex flex-wrap gap-2 pt-2">
                 <button className="btn btn-primary" onClick={() => {
-                    onConfirm({ status, score, progress: showProgress && progressChanged ? progress : undefined });
+                    onConfirm({
+                        status, score,
+                        progress: showProgress && progressChanged ? progress : undefined,
+                        repeat_count: showTimes && timesChanged ? times - 1 : undefined,
+                    });
                     dialogRef.current.close();
                 }}>Confirm</button>
                 <button className="btn btn-ghost" onClick={() => dialogRef.current.close()}>Cancel</button>

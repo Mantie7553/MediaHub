@@ -21,7 +21,9 @@ type Report struct {
 	Ratings    Ratings         `json:"ratings"`
 	Statuses   map[string]int  `json:"statuses"`
 	InProgress []ProgressTitle `json:"in_progress"`
-	Activity   Activity        `json:"activity"`
+	// titles watched or read more than once, most times first
+	Revisited []RevisitedTitle `json:"revisited"`
+	Activity  Activity         `json:"activity"`
 	// plays started in each hour of the day (0-23) in the user's time zone, music only
 	ListeningHours []int `json:"listening_hours"`
 }
@@ -41,14 +43,17 @@ type Totals struct {
 	// titles (not tracks) watched, read or put on the list as current, completed or dropped
 	Titles int `json:"titles"`
 	// different tracks played
-	Tracks    int `json:"tracks"`
+	Tracks int `json:"tracks"`
+	// titles finished in the range, a rewatch or reread finished counting again
 	Completed int `json:"completed"`
-	Episodes  int `json:"episodes"`
-	Movies    int `json:"movies"`
-	Chapters  int `json:"chapters"`
-	Pages     int `json:"pages"`
-	Volumes   int `json:"volumes"`
-	Plays     int `json:"plays"`
+	// of Completed, the rewatches and rereads
+	Repeats  int `json:"repeats"`
+	Episodes int `json:"episodes"`
+	Movies   int `json:"movies"`
+	Chapters int `json:"chapters"`
+	Pages    int `json:"pages"`
+	Volumes  int `json:"volumes"`
+	Plays    int `json:"plays"`
 }
 
 // TitleStat is one title and how much of it the user got through in the range. Units are
@@ -140,6 +145,16 @@ type ProgressTitle struct {
 	Total     int       `json:"total"`
 	Fraction  float64   `json:"fraction"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// RevisitedTitle is a title the user has finished more than once, and how many times
+type RevisitedTitle struct {
+	ID      string  `json:"id"`
+	Type    string  `json:"type"`
+	Title   string  `json:"title"`
+	Cover   *string `json:"cover_image_url"`
+	IsAnime bool    `json:"is_anime"`
+	Times   int     `json:"times"`
 }
 
 // Activity is time and parts finished per day, week or month over the range
