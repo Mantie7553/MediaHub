@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,6 +43,14 @@ const (
 	runIdleTimeout = 2 * time.Minute
 	// how often idle and caught up runs are looked for while no segment is requested
 	reapInterval = 15 * time.Second
+	// a run this many segments ahead of the furthest one its viewers asked for is paused, and
+	// goes on once they're within resumeAheadSegments. Without it a run reads the whole source
+	// from the NAS as fast as it can: an audio run read a 4K movie end to end, starving the
+	// picture's run of the server's Wi-Fi
+	pauseAheadSegments  = 45
+	resumeAheadSegments = 30
+	// segments between the speed lines a run writes to transcode.log
+	speedLogSegments = 30
 )
 
 var (
@@ -67,8 +77,14 @@ type ffmpegRun struct {
 	head     int // last segment written without a gap from start
 	limit    int // the first segment after start that is on disk or another run writes, segmentCount if none
 	lastUsed time.Time
+	viewed   int  // the furthest segment a viewer asked for from this run
+	paused   bool // stopped with SIGSTOP for being far ahead of its viewers
 	stopped  bool // killed, so exiting isn't a failure
 	done     chan struct{}
+
+	log      io.Writer // the transcode's log, for speed lines
+	markHead int       // head and time the last speed line was measured from
+	markTime time.Time
 }
 
 /*
@@ -120,10 +136,12 @@ func (tc *transcode) update(wanted streamManifest) {
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
 	if wanted.BurnFile == tc.manifest.BurnFile && wanted.FontsDir == tc.manifest.FontsDir &&
-		len(wanted.Audio) == len(tc.manifest.Audio) && wanted.HDR == tc.manifest.HDR {
+		len(wanted.Audio) == len(tc.manifest.Audio) && wanted.HDR == tc.manifest.HDR &&
+		wanted.PixFmt == tc.manifest.PixFmt {
 		return
 	}
 	tc.manifest.BurnFile, tc.manifest.FontsDir = wanted.BurnFile, wanted.FontsDir
+	tc.manifest.PixFmt = wanted.PixFmt
 	tc.manifest.Audio, tc.manifest.HDR = wanted.Audio, wanted.HDR
 	tc.manifest.Width, tc.manifest.Height = wanted.Width, wanted.Height
 	if err := writeJSONAtomic(filepath.Join(tc.dir, manifestFile), tc.manifest); err != nil {
@@ -357,12 +375,15 @@ func segmentAction(seg int, runs []runState) (action, int) {
 
 /*
 Function:	waitForSegment
-Purpose:	block until a segment exists, starting an ffmpeg run at it when no run would get there soon
+Purpose:	block until a segment exists, starting an ffmpeg run at it when no run would get there soon.
+Stops when ctx is done: a player that changed subtitles cancels its requests for the picture it
+left, whose runs were just stopped, and they mustn't start it again
 Params:
+  - ctx: the request
   - seg: the segment wanted
   - deadline: when to give up
 */
-func (tc *transcode) waitForSegment(seg int, deadline time.Time) error {
+func (tc *transcode) waitForSegment(ctx context.Context, seg int, deadline time.Time) error {
 	if seg < 0 || seg >= segmentCount(tc.manifest.Duration) {
 		return errSegmentMissing
 	}
@@ -373,6 +394,9 @@ func (tc *transcode) waitForSegment(seg int, deadline time.Time) error {
 			return nil
 		}
 
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		tc.mu.Lock()
 		if tc.err != nil {
 			err := tc.err
@@ -394,6 +418,8 @@ func (tc *transcode) waitForSegment(seg int, deadline time.Time) error {
 		default:
 			run = tc.runs[i]
 			run.lastUsed = now
+			// a paused run the viewer reached goes on
+			run.view(seg)
 		}
 		done := run.done
 		tc.mu.Unlock()
@@ -401,6 +427,8 @@ func (tc *transcode) waitForSegment(seg int, deadline time.Time) error {
 		select {
 		case <-done:
 		case <-time.After(readyPoll):
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 		if time.Now().After(deadline) {
 			return errTimedOut
@@ -422,8 +450,71 @@ func (tc *transcode) touch(seg int) {
 	for _, run := range tc.runs {
 		if seg >= run.start && seg < run.limit {
 			run.lastUsed = now
+			run.view(seg)
 		}
 	}
+}
+
+/*
+Function:	view
+Purpose:	note that a viewer asked for a segment from the run, and pause or resume it for how far
+ahead of them it is. tc.mu must be held
+Params:
+  - seg: the segment asked for
+*/
+func (run *ffmpegRun) view(seg int) {
+	run.viewed = max(run.viewed, seg)
+	run.pace(time.Now())
+}
+
+// pauses and resumes an ffmpeg process, replaced in tests
+var signalRun = func(run *ffmpegRun, pause bool) error {
+	return pauseProcess(run.cmd.Process, pause)
+}
+
+/*
+Function:	pace
+Purpose:	pause a running run that got pauseAheadSegments ahead of its viewers, and resume a paused
+one they've come within resumeAheadSegments of. A platform that can't pause leaves it running.
+tc.mu must be held
+Params:
+  - now: the current time
+*/
+func (run *ffmpegRun) pace(now time.Time) {
+	if !run.live() {
+		return
+	}
+	ahead := run.head - run.viewed
+	switch {
+	case !run.paused && ahead >= pauseAheadSegments:
+		if signalRun(run, true) == nil {
+			run.paused = true
+		}
+	case run.paused && ahead < resumeAheadSegments:
+		if signalRun(run, false) == nil {
+			run.paused = false
+			// the time it was paused isn't encoding time
+			run.markHead, run.markTime = run.head, now
+		}
+	}
+}
+
+/*
+Function:	logSpeed
+Purpose:	write how fast the run encodes to transcode.log every speedLogSegments, as a multiple of
+realtime: under 1x the player runs out and waits. tc.mu must be held
+Params:
+  - now: the current time
+*/
+func (run *ffmpegRun) logSpeed(now time.Time) {
+	if run.log == nil || run.paused || run.head-run.markHead < speedLogSegments {
+		return
+	}
+	if elapsed := now.Sub(run.markTime).Seconds(); elapsed > 0 {
+		fmt.Fprintf(run.log, "--- %s segments %d-%d at %.2fx realtime\n", now.Format(time.RFC3339),
+			run.markHead+1, run.head, float64((run.head-run.markHead)*segmentSecs)/elapsed)
+	}
+	run.markHead, run.markTime = run.head, now
 }
 
 /*
@@ -442,7 +533,10 @@ func (tc *transcode) refresh(now time.Time) []runState {
 		}
 		if run.live() && (caughtUp(run, count) || now.Sub(run.lastUsed) > runIdleTimeout) {
 			tc.killRun(run)
+			continue
 		}
+		run.logSpeed(now)
+		run.pace(now)
 	}
 	tc.prune()
 
@@ -618,7 +712,7 @@ func (tc *transcode) startRun(seg int, now time.Time) (*ffmpegRun, error) {
 
 	count := segmentCount(tc.manifest.Duration)
 	run := &ffmpegRun{cmd: cmd, start: seg, head: seg - 1, limit: runLimit(tc.dir, seg, count, tc.runs),
-		lastUsed: now, done: make(chan struct{})}
+		lastUsed: now, viewed: seg, done: make(chan struct{}), log: log, markHead: seg - 1, markTime: now}
 	for _, other := range tc.runs {
 		if other.live() && other.start < seg && seg < other.limit {
 			other.limit = seg
@@ -712,27 +806,83 @@ func outputSize(width, height int) (int, int) {
 	return even(float64(width) * scale), even(float64(height) * scale)
 }
 
-// HDR (PQ or HLG) to SDR in BT.709, after the picture is scaled down so it's cheap. Hable keeps
-// highlights from clipping
+// HDR (PQ or HLG) to SDR in BT.709 on the CPU, after the picture is scaled down. Hable keeps
+// highlights from clipping. Only for encoders without OpenCL beside them: on the server's 8
+// cores it runs at ~1x realtime for 4K, taking the CPU from every other transcode
 const toneMapFilter = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709," +
 	"tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv"
 
+// the same tone map on the GPU through OpenCL, from 10-bit frames in memory to 8-bit NV12 in
+// memory: ~3x realtime for 4K on the 1050 Ti. Needs -filter_hw_device to be an OpenCL device
+const openCLToneMapFilter = "format=p010le,hwupload," +
+	"tonemap_opencl=tonemap=hable:desat=0:t=bt709:m=bt709:p=bt709:format=nv12,hwdownload,format=nv12"
+
+// how a run decodes the picture and fits it to the size and range that's sent
+type picturePipeline struct {
+	input   []string // ffmpeg options before -i
+	filters string   // scaling and tone mapping, "" for none
+	onGPU   bool     // the filters end with CUDA frames, which NVENC takes as they are
+}
+
 /*
-Function:	pictureFilters
-Purpose:	the filters a video goes through before any subtitle: scaled down to outputSize when
-it's bigger, and tone mapped when it's HDR. "" when there's nothing to do
+Function:	pictureFor
+Purpose:	how a video is decoded, scaled down to outputSize when it's bigger, and tone mapped when
+it's HDR. With NVENC and a source NVDEC decodes, frames stay on the GPU to be scaled there
+(7x realtime for 4K, against under 2x copying them to the CPU) and only come down for a filter
+that runs on the CPU: the tone map, which goes through OpenCL, or a burned in subtitle
 Params:
-  - manifest: the source's size and whether it's HDR
+  - manifest: the source's codec, pixel format, size and whether it's HDR
+  - encoder: the encoder from transcodeEncoder
+  - cpuAfter: a filter on the CPU (a subtitle) follows, so the frames must end in memory
 */
-func pictureFilters(manifest streamManifest) string {
+func pictureFor(manifest streamManifest, encoder string, cpuAfter bool) picturePipeline {
+	var p picturePipeline
+	accel := hwaccelFor(manifest.VideoCodec, manifest.PixFmt, encoder)
+	if accel != "" {
+		p.input = append(p.input, "-hwaccel", accel)
+	}
+	openCL := encoder == "nvenc" && manifest.HDR
+	if openCL {
+		p.input = append(p.input, "-init_hw_device", "opencl=ocl", "-filter_hw_device", "ocl")
+	}
+
+	w, h := outputSize(manifest.Width, manifest.Height)
+	resize := w > 0 && (w != manifest.Width || h != manifest.Height)
+
+	if accel == "cuda" {
+		p.input = append(p.input, "-hwaccel_output_format", "cuda")
+		format := "nv12"
+		if manifest.HDR {
+			format = "p010le"
+		}
+		scale := "scale_cuda=format=" + format
+		if resize {
+			scale = fmt.Sprintf("scale_cuda=w=%d:h=%d:format=%s", w, h, format)
+		}
+		switch {
+		case manifest.HDR:
+			// openCLToneMapFilter starts by naming the downloaded frames P010
+			p.filters = scale + ",hwdownload," + openCLToneMapFilter
+		case cpuAfter:
+			p.filters = scale + ",hwdownload,format=nv12"
+		default:
+			p.filters, p.onGPU = scale, true
+		}
+		return p
+	}
+
 	var filters []string
-	if w, h := outputSize(manifest.Width, manifest.Height); w > 0 && (w != manifest.Width || h != manifest.Height) {
+	if resize {
 		filters = append(filters, fmt.Sprintf("scale=%d:%d", w, h))
 	}
-	if manifest.HDR {
+	switch {
+	case manifest.HDR && openCL:
+		filters = append(filters, openCLToneMapFilter)
+	case manifest.HDR:
 		filters = append(filters, toneMapFilter)
 	}
-	return strings.Join(filters, ",")
+	p.filters = strings.Join(filters, ",")
+	return p
 }
 
 // joins filters into a chain, leaving out empty ones
@@ -754,20 +904,24 @@ that size, so the overlay runs on the smaller frame. Only a manifest saved befor
 kept falls back to scale2ref, deprecated since ffmpeg 7
 Params:
   - manifest: the source's video size and the subtitle to burn in
+  - picture: the picture's filters from pictureFor, ending on the CPU
   - filter: the encoder's filter, after the overlay
 */
-func imageBurnFilter(manifest streamManifest, filter string) string {
+func imageBurnFilter(manifest streamManifest, picture, filter string) string {
 	overlay := "overlay=eof_action=pass," + filter + "[out]"
 	w, h := outputSize(manifest.Width, manifest.Height)
 	if w > 0 {
-		picture := pictureFilters(manifest)
 		if picture == "" {
 			return fmt.Sprintf("[0:%d]scale=%d:%d[sub];[0:v:0][sub]%s", manifest.BurnIndex, w, h, overlay)
 		}
 		return fmt.Sprintf("[0:v:0]%s[video];[0:%d]scale=%d:%d[sub];[video][sub]%s",
 			picture, manifest.BurnIndex, w, h, overlay)
 	}
-	return fmt.Sprintf("[0:%d][0:v:0]scale2ref[sub][video];[video][sub]%s", manifest.BurnIndex, overlay)
+	video, before := "[0:v:0]", ""
+	if picture != "" {
+		video, before = "[picture]", "[0:v:0]"+picture+"[picture];"
+	}
+	return fmt.Sprintf("%s[0:%d]%sscale2ref[sub][video];[video][sub]%s", before, manifest.BurnIndex, video, overlay)
 }
 
 /*
@@ -789,9 +943,9 @@ func transcodeArgs(dir string, manifest streamManifest, startSeg int) []string {
 	if encoder == "vaapi" {
 		args = append(args, "-vaapi_device", vaapiDevice())
 	}
-	if accel := hwaccelFor(manifest.VideoCodec, encoder); accel != "" {
-		args = append(args, "-hwaccel", accel)
-	}
+	burn, burning := findSubtitle(manifest.Subtitles, manifest.BurnIndex)
+	picture := pictureFor(manifest, encoder, burning)
+	args = append(args, picture.input...)
 	if startSeg > 0 {
 		args = append(args, "-ss", strconv.Itoa(startSeg*segmentSecs))
 	}
@@ -799,18 +953,19 @@ func transcodeArgs(dir string, manifest streamManifest, startSeg int) []string {
 	args = append(args, "-i", manifest.Source)
 
 	filter, codec := encoderArgs(encoder)
-	picture := pictureFilters(manifest)
-	burn, burning := findSubtitle(manifest.Subtitles, manifest.BurnIndex)
 	switch {
 	case burning && burn.Image:
 		// the subtitle is scaled to the video first, DVD subtitles are often a smaller canvas.
 		// The overlay runs on the CPU before any upload to the GPU
-		args = append(args, "-filter_complex", imageBurnFilter(manifest, filter), "-map", "[out]")
+		args = append(args, "-filter_complex", imageBurnFilter(manifest, picture.filters, filter), "-map", "[out]")
 	case burning:
 		// drawn after scaling, so libass draws at the size that's sent
-		args = append(args, "-map", "0:v:0", "-vf", chain(picture, textBurnFilter(manifest, burn, startSeg*segmentSecs), filter))
+		args = append(args, "-map", "0:v:0", "-vf", chain(picture.filters, textBurnFilter(manifest, burn, startSeg*segmentSecs), filter))
+	case picture.onGPU:
+		// NVENC encodes the CUDA frames as they are
+		args = append(args, "-map", "0:v:0", "-vf", picture.filters)
 	default:
-		args = append(args, "-map", "0:v:0", "-vf", chain(picture, filter))
+		args = append(args, "-map", "0:v:0", "-vf", chain(picture.filters, filter))
 	}
 	// only the picture is mapped: the audio is its own transcode, an HLS rendition beside this one
 	args = append(args, codec...)
@@ -960,45 +1115,54 @@ func encoderArgs(encoder string) (string, []string) {
 		// frames are uploaded to the GPU after converting, the encoder only takes GPU surfaces
 		return "format=nv12,hwupload", append([]string{"-c:v", "h264_vaapi"}, rate...)
 	case "nvenc":
-		// 8-bit first, h264_nvenc has no 10-bit mode. forced-idr makes the forced keyframes cut points
-		return "format=yuv420p", append([]string{"-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-forced-idr", "1"}, rate...)
+		// 8-bit first, h264_nvenc has no 10-bit mode. NV12, which the GPU and OpenCL filters
+		// already give: converting it to yuv420p took a 4K HDR movie from 3.1x to 1.35x realtime.
+		// forced-idr makes the forced keyframes cut points
+		return "format=nv12", append([]string{"-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-forced-idr", "1"}, rate...)
 	default:
 		return "format=yuv420p", append([]string{"-c:v", "libx264", "-preset", "veryfast"}, rate...)
 	}
 }
 
-// codecs NVDEC decodes, on cards that have it for the codec. ffmpeg decodes on the CPU
-// instead when the card can't (the 1050 Ti has no AV1)
-var cudaDecodes = map[string]bool{"h264": true, "hevc": true, "av1": true, "vp9": true, "mpeg2video": true}
+// pixel formats NVDEC decodes, by codec, on a Pascal card like the server's 1050 Ti: 4:2:0
+// only, 10-bit only for HEVC and VP9 (not H.264 Hi10P, common in anime), and no AV1. With
+// -hwaccel_output_format cuda ffmpeg can't fall back to the CPU for the rest, so the rest decodes
+// on the CPU from the start
+var nvdecFormats = map[string][]string{
+	"h264":       {"yuv420p", "yuvj420p"},
+	"mpeg2video": {"yuv420p"},
+	"hevc":       {"yuv420p", "yuv420p10le"},
+	"vp9":        {"yuv420p", "yuv420p10le"},
+}
 
 /*
 Function:	hwaccelFor
-Purpose:	GPU decoder to use for a source codec. With NVENC, NVDEC decodes what it can: 4K HEVC
-10-bit is too slow to decode on the server's CPU. Otherwise only AV1 gets one: this ffmpeg
-decodes it with libaom at ~3.5x realtime vs ~15x on the GPU, while 1080p HEVC/H.264 are fast on
-the CPU (and slower with -hwaccel auto). Frames come back to the CPU for the filters, and ffmpeg
-decodes on the CPU when the GPU can't. TRANSCODE_HWACCEL overrides the platform default,
-"none" turns it off
+Purpose:	GPU decoder to use for a source. With NVENC, NVDEC decodes what it can (see
+nvdecFormats): 4K HEVC 10-bit is too slow to decode on the server's CPU. Otherwise only AV1 gets
+one: this ffmpeg decodes it with libaom at ~3.5x realtime vs ~15x on the GPU, while 1080p
+HEVC/H.264 are fast on the CPU (and slower with -hwaccel auto). TRANSCODE_HWACCEL sets the AV1
+decoder for other encoders, and "none" turns GPU decoding off for all of them
 Params:
   - codec: the source video codec from ffprobe
+  - pixFmt: the source's pixel format from ffprobe, "" when unknown (decoded on the CPU)
   - encoder: the encoder from transcodeEncoder
 */
-func hwaccelFor(codec, encoder string) string {
+func hwaccelFor(codec, pixFmt, encoder string) string {
 	accel := os.Getenv("TRANSCODE_HWACCEL")
 	if accel == "none" {
 		return ""
 	}
-	switch {
-	case encoder == "nvenc" && cudaDecodes[codec]:
-		if accel == "" {
-			accel = "cuda"
+	if encoder == "nvenc" {
+		if slices.Contains(nvdecFormats[codec], pixFmt) {
+			return "cuda"
 		}
-	case codec == "av1":
-		if accel == "" && runtime.GOOS == "windows" {
-			accel = "d3d11va"
-		}
-	default:
 		return ""
+	}
+	if codec != "av1" {
+		return ""
+	}
+	if accel == "" && runtime.GOOS == "windows" {
+		accel = "d3d11va"
 	}
 	return accel
 }

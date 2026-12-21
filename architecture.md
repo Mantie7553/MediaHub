@@ -253,7 +253,7 @@ A Docker install is configured through `.env` in the repo root, which the instal
 | `MEDIA_ROOT` | Root media folder on the NAS. Expects `TV Shows`, `Movies`, `Music`, `Manga`, `Light Novels`, and holds `temp/` for transcodes |
 | `TRANSCODE_ENCODER` | Optional. H.264 encoder: `amf` (default on Windows), `vaapi` (Linux AMD/Intel GPU, device from `TRANSCODE_VAAPI_DEVICE`, default `/dev/dri/renderD128`), `nvenc` (NVIDIA GPU) or `libx264` (CPU, default elsewhere) |
 | `ADMIN_PASSWORD` | Optional. Replaces the seeded `admin@example.com` password on startup, only while it is still the default |
-| `TRANSCODE_HWACCEL` | Optional. ffmpeg `-hwaccel` used to decode AV1 sources. Defaults to `d3d11va` on Windows and none elsewhere (e.g. set `vaapi` on Linux with an AMD GPU). `none` disables it |
+| `TRANSCODE_HWACCEL` | Optional. With NVENC, sources NVDEC can decode (HEVC, VP9, 8-bit H.264, MPEG-2) are decoded and scaled on the GPU and HDR is tone mapped through OpenCL, whatever this is set to. Otherwise it's the ffmpeg `-hwaccel` used to decode AV1 sources: `d3d11va` on Windows and none elsewhere by default (e.g. set `vaapi` on Linux with an AMD GPU). `none` turns GPU decoding off for every encoder |
 | `SONARR_URL`, `SONARR_API_KEY` | Sonarr API access |
 | `TMDB_API_KEY` | Optional. The Movie Database API key or read access token, for Discover's TV Shows and Movies tabs. Without it TV Shows can't be searched and Movies falls back to AniList's anime films |
 | `LIBRARY_SYNC_HOUR` | Optional. Hour (0-23, local time) of the nightly full library sync. Defaults to 4, `off` disables it |

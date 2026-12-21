@@ -1,10 +1,12 @@
 package stream
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -152,6 +154,82 @@ func TestRefreshAndTouch(t *testing.T) {
 	}
 }
 
+func TestPaceRunAheadOfViewers(t *testing.T) {
+	var signals []bool
+	old := signalRun
+	signalRun = func(_ *ffmpegRun, pause bool) error {
+		signals = append(signals, pause)
+		return nil
+	}
+	t.Cleanup(func() { signalRun = old })
+
+	now := time.Now()
+	run := testRun(0, pauseAheadSegments-1, 1000, now, false)
+	run.pace(now)
+	if run.paused {
+		t.Fatal("paused a run less than pauseAheadSegments ahead")
+	}
+	run.head = pauseAheadSegments
+	run.pace(now)
+	if !run.paused {
+		t.Fatal("didn't pause a run pauseAheadSegments ahead of its viewer")
+	}
+
+	// still too far ahead: stays paused
+	run.view(pauseAheadSegments - resumeAheadSegments)
+	if !run.paused {
+		t.Fatal("resumed a run still resumeAheadSegments ahead")
+	}
+	// the viewer came close: goes on
+	run.view(pauseAheadSegments - resumeAheadSegments + 1)
+	if run.paused {
+		t.Fatal("didn't resume a run the viewer came close to")
+	}
+	if want := []bool{true, false}; !slices.Equal(signals, want) {
+		t.Errorf("signals = %v, want %v", signals, want)
+	}
+
+	// an exited run isn't signalled
+	exited := testRun(0, pauseAheadSegments, 1000, now, true)
+	exited.pace(now)
+	if exited.paused || len(signals) != 2 {
+		t.Error("signalled an exited run")
+	}
+}
+
+func TestPaceWithoutPausing(t *testing.T) {
+	old := signalRun
+	signalRun = func(*ffmpegRun, bool) error { return errors.ErrUnsupported }
+	t.Cleanup(func() { signalRun = old })
+
+	run := testRun(0, pauseAheadSegments, 1000, time.Now(), false)
+	run.pace(time.Now())
+	if run.paused {
+		t.Error("marked a run paused that the platform couldn't pause")
+	}
+}
+
+func TestLogSpeed(t *testing.T) {
+	var log strings.Builder
+	start := time.Now()
+	run := testRun(0, speedLogSegments-2, 1000, start, false)
+	run.log, run.markHead, run.markTime = &log, -1, start
+
+	run.logSpeed(start.Add(time.Minute))
+	if log.Len() != 0 {
+		t.Fatalf("logged before speedLogSegments: %q", log.String())
+	}
+	// 30 segments of 4s in 60s: 2x
+	run.head = speedLogSegments - 1
+	run.logSpeed(start.Add(time.Minute))
+	if got := log.String(); !strings.Contains(got, "segments 0-29 at 2.00x realtime") {
+		t.Errorf("log = %q", got)
+	}
+	if run.markHead != run.head {
+		t.Errorf("markHead = %d, want %d", run.markHead, run.head)
+	}
+}
+
 func TestWaitForSegment(t *testing.T) {
 	dir := t.TempDir()
 	tc := &transcode{dir: dir, manifest: streamManifest{Duration: 20}}
@@ -160,20 +238,27 @@ func TestWaitForSegment(t *testing.T) {
 	}
 
 	// already written: no ffmpeg needed
-	if err := tc.waitForSegment(2, time.Now().Add(time.Second)); err != nil {
+	if err := tc.waitForSegment(context.Background(), 2, time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if len(tc.runs) != 0 {
 		t.Fatal("started ffmpeg for a segment on disk")
 	}
 	for _, seg := range []int{-1, 5} {
-		if err := tc.waitForSegment(seg, time.Now().Add(time.Second)); !errors.Is(err, errSegmentMissing) {
+		if err := tc.waitForSegment(context.Background(), seg, time.Now().Add(time.Second)); !errors.Is(err, errSegmentMissing) {
 			t.Errorf("segment %d of 5: err = %v, want errSegmentMissing", seg, err)
 		}
 	}
 
+	// a cancelled request doesn't start ffmpeg
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := tc.waitForSegment(ctx, 3, time.Now().Add(time.Second)); !errors.Is(err, context.Canceled) || len(tc.runs) != 0 {
+		t.Errorf("cancelled request: err = %v, runs = %d", err, len(tc.runs))
+	}
+
 	tc.err = errors.New("exit status 1")
-	if err := tc.waitForSegment(3, time.Now().Add(time.Second)); err != tc.err {
+	if err := tc.waitForSegment(context.Background(), 3, time.Now().Add(time.Second)); err != tc.err {
 		t.Errorf("failed transcode: err = %v", err)
 	}
 }
@@ -260,19 +345,25 @@ func TestOutputSize(t *testing.T) {
 	}
 }
 
-// a 4K HDR movie is scaled down and tone mapped before anything is drawn on it
+// a 4K HDR movie is decoded and scaled on the GPU, tone mapped through OpenCL, and only then has
+// anything drawn on it
 func TestTranscodeArgs4KHDR(t *testing.T) {
 	t.Setenv("TRANSCODE_ENCODER", "nvenc")
 	t.Setenv("TRANSCODE_HWACCEL", "")
 	movie := streamManifest{Kind: kindVideo, Source: "in.mkv", BurnIndex: -1, AudioIndex: -1,
-		VideoCodec: "hevc", Width: 3840, Height: 2160, HDR: true}
+		VideoCodec: "hevc", PixFmt: "yuv420p10le", Width: 3840, Height: 2160, HDR: true}
 	args := strings.Join(transcodeArgs("out", movie, 0), " ")
-	want := "-vf scale=1920:1080," + toneMapFilter + ",format=yuv420p"
-	if !strings.Contains(args, want) {
-		t.Errorf("args missing %q: %s", want, args)
+	picture := "scale_cuda=w=1920:h=1080:format=p010le,hwdownload," + openCLToneMapFilter
+	for _, want := range []string{
+		"-hwaccel cuda -init_hw_device opencl=ocl -filter_hw_device ocl -hwaccel_output_format cuda -protocol_whitelist",
+		"-vf " + picture + ",format=nv12",
+	} {
+		if !strings.Contains(args, want) {
+			t.Errorf("args missing %q: %s", want, args)
+		}
 	}
-	if !strings.Contains(args, "-hwaccel cuda -protocol_whitelist") {
-		t.Errorf("NVENC doesn't decode HEVC on the GPU: %s", args)
+	if strings.Contains(args, "zscale") {
+		t.Errorf("tone mapped on the CPU: %s", args)
 	}
 
 	// a text subtitle is drawn at the smaller size, after the tone mapping
@@ -280,7 +371,7 @@ func TestTranscodeArgs4KHDR(t *testing.T) {
 	movie.Subtitles = []subtitleTrack{{Index: 3, SubIndex: 0}, {Index: 4, SubIndex: 1, Image: true}}
 	movie.BurnFile, movie.FontsDir = "/cache/x/sub-0.ass", "/cache/x/fonts"
 	args = strings.Join(transcodeArgs("out", movie, 0), " ")
-	want = "-vf scale=1920:1080," + toneMapFilter + ",subtitles=filename=/cache/x/sub-0.ass:fontsdir=/cache/x/fonts,format=yuv420p"
+	want := "-vf " + picture + ",subtitles=filename=/cache/x/sub-0.ass:fontsdir=/cache/x/fonts,format=nv12"
 	if !strings.Contains(args, want) {
 		t.Errorf("args missing %q: %s", want, args)
 	}
@@ -288,9 +379,69 @@ func TestTranscodeArgs4KHDR(t *testing.T) {
 	// a picture subtitle is scaled to the smaller size and laid over the scaled picture
 	movie.BurnIndex = 4
 	args = strings.Join(transcodeArgs("out", movie, 0), " ")
-	want = "-filter_complex [0:v:0]scale=1920:1080," + toneMapFilter + "[video];[0:4]scale=1920:1080[sub];[video][sub]overlay=eof_action=pass,format=yuv420p[out]"
+	want = "-filter_complex [0:v:0]" + picture + "[video];[0:4]scale=1920:1080[sub];[video][sub]overlay=eof_action=pass,format=nv12[out]"
 	if !strings.Contains(args, want) {
 		t.Errorf("args missing %q: %s", want, args)
+	}
+}
+
+func TestPictureFor(t *testing.T) {
+	t.Setenv("TRANSCODE_HWACCEL", "")
+	sdr4K := streamManifest{VideoCodec: "hevc", PixFmt: "yuv420p10le", Width: 3840, Height: 2160}
+	episode := streamManifest{VideoCodec: "h264", PixFmt: "yuv420p", Width: 1920, Height: 1080}
+	hi10p := streamManifest{VideoCodec: "h264", PixFmt: "yuv420p10le", Width: 1920, Height: 1080}
+	av1 := streamManifest{VideoCodec: "av1", PixFmt: "yuv420p10le", Width: 1920, Height: 1080}
+	hdr4K := sdr4K
+	hdr4K.HDR = true
+
+	for _, tt := range []struct {
+		name     string
+		manifest streamManifest
+		encoder  string
+		cpuAfter bool
+		input    string
+		filters  string
+		onGPU    bool
+	}{
+		// nothing for the CPU to do: the frames never leave the GPU
+		{"4K SDR", sdr4K, "nvenc", false, "-hwaccel cuda -hwaccel_output_format cuda",
+			"scale_cuda=w=1920:h=1080:format=nv12", true},
+		{"1080p", episode, "nvenc", false, "-hwaccel cuda -hwaccel_output_format cuda", "scale_cuda=format=nv12", true},
+		// a subtitle is drawn on the CPU
+		{"1080p burning", episode, "nvenc", true, "-hwaccel cuda -hwaccel_output_format cuda",
+			"scale_cuda=format=nv12,hwdownload,format=nv12", false},
+		// NVDEC can't: H.264 10-bit and AV1 on the 1050 Ti
+		{"Hi10P", hi10p, "nvenc", false, "", "", false},
+		{"AV1", av1, "nvenc", false, "", "", false},
+		// a manifest from before the pixel format was kept decodes on the CPU
+		{"unknown format", streamManifest{VideoCodec: "hevc", Width: 1920, Height: 1080}, "nvenc", false, "", "", false},
+		// HDR without NVENC tone maps on the CPU
+		{"4K HDR libx264", hdr4K, "libx264", false, "", "scale=1920:1080," + toneMapFilter, false},
+	} {
+		p := pictureFor(tt.manifest, tt.encoder, tt.cpuAfter)
+		if got := strings.Join(p.input, " "); got != tt.input || p.filters != tt.filters || p.onGPU != tt.onGPU {
+			t.Errorf("%s: pictureFor = %q, %q, %v, want %q, %q, %v", tt.name, got, p.filters, p.onGPU, tt.input, tt.filters, tt.onGPU)
+		}
+	}
+
+	// HDR the GPU can't decode still tone maps through OpenCL
+	t.Setenv("TRANSCODE_HWACCEL", "none")
+	p := pictureFor(hdr4K, "nvenc", false)
+	if got := strings.Join(p.input, " "); got != "-init_hw_device opencl=ocl -filter_hw_device ocl" ||
+		p.filters != "scale=1920:1080,"+openCLToneMapFilter {
+		t.Errorf("HDR decoded on the CPU: %q, %q", got, p.filters)
+	}
+}
+
+// NVENC takes CUDA frames as they are, so no format filter follows them
+func TestTranscodeArgsOnGPU(t *testing.T) {
+	t.Setenv("TRANSCODE_ENCODER", "nvenc")
+	t.Setenv("TRANSCODE_HWACCEL", "")
+	episode := streamManifest{Kind: kindVideo, Source: "in.mkv", BurnIndex: -1, AudioIndex: -1,
+		VideoCodec: "h264", PixFmt: "yuv420p", Width: 1920, Height: 1080}
+	args := strings.Join(transcodeArgs("out", episode, 0), " ")
+	if !strings.Contains(args, "-vf scale_cuda=format=nv12 -c:v h264_nvenc") {
+		t.Errorf("args = %s", args)
 	}
 }
 
@@ -324,7 +475,7 @@ func TestTranscodeEncoder(t *testing.T) {
 
 	t.Setenv("TRANSCODE_ENCODER", "nvenc")
 	args = strings.Join(transcodeArgs("out", streamManifest{Source: "in.mkv", BurnIndex: -1, AudioIndex: 1}, 0), " ")
-	for _, want := range []string{"format=yuv420p", "-c:v h264_nvenc", "-forced-idr 1", "-maxrate 8M", "-force_key_frames"} {
+	for _, want := range []string{"-vf format=nv12 ", "-c:v h264_nvenc", "-forced-idr 1", "-maxrate 8M", "-force_key_frames"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("nvenc args missing %q: %s", want, args)
 		}
@@ -352,7 +503,7 @@ func TestTranscodeArgsBurnIn(t *testing.T) {
 		Subtitles: []subtitleTrack{{Index: 3, SubIndex: 0}, {Index: 4, SubIndex: 1, Image: true}}}
 	for encoder, chain := range map[string]string{
 		"libx264": "overlay=eof_action=pass,format=yuv420p[out]",
-		"nvenc":   "overlay=eof_action=pass,format=yuv420p[out]",
+		"nvenc":   "overlay=eof_action=pass,format=nv12[out]",
 		// the overlay has to happen before the frames go to the GPU
 		"vaapi": "overlay=eof_action=pass,format=nv12,hwupload[out]",
 	} {
@@ -371,8 +522,14 @@ func TestTranscodeArgsBurnIn(t *testing.T) {
 
 func TestImageBurnFilterWithoutSize(t *testing.T) {
 	// a manifest saved before the video's size was kept still burns in
-	got := imageBurnFilter(streamManifest{BurnIndex: 4}, "format=yuv420p")
+	got := imageBurnFilter(streamManifest{BurnIndex: 4}, "", "format=yuv420p")
 	want := "[0:4][0:v:0]scale2ref[sub][video];[video][sub]overlay=eof_action=pass,format=yuv420p[out]"
+	if got != want {
+		t.Errorf("imageBurnFilter = %q, want %q", got, want)
+	}
+	// the picture's filters (frames coming down from the GPU) still run first
+	got = imageBurnFilter(streamManifest{BurnIndex: 4}, "hwdownload,format=nv12", "format=yuv420p")
+	want = "[0:v:0]hwdownload,format=nv12[picture];[0:4][picture]scale2ref[sub][video];[video][sub]overlay=eof_action=pass,format=yuv420p[out]"
 	if got != want {
 		t.Errorf("imageBurnFilter = %q, want %q", got, want)
 	}
@@ -444,32 +601,34 @@ func TestVariantRe(t *testing.T) {
 
 func TestHwaccelFor(t *testing.T) {
 	t.Setenv("TRANSCODE_HWACCEL", "")
-	if got := hwaccelFor("hevc", "libx264"); got != "" {
+	if got := hwaccelFor("hevc", "yuv420p10le", "libx264"); got != "" {
 		t.Errorf("hevc should decode on the CPU without NVENC, got %q", got)
 	}
-	// with NVENC, NVDEC decodes: 4K HEVC is too much for the CPU
-	for _, codec := range []string{"hevc", "h264", "av1"} {
-		if got := hwaccelFor(codec, "nvenc"); got != "cuda" {
-			t.Errorf("%s with nvenc = %q, want cuda", codec, got)
+	// with NVENC, NVDEC decodes what the 1050 Ti can
+	for _, src := range [][2]string{{"hevc", "yuv420p10le"}, {"hevc", "yuv420p"}, {"h264", "yuv420p"}, {"vp9", "yuv420p10le"}} {
+		if got := hwaccelFor(src[0], src[1], "nvenc"); got != "cuda" {
+			t.Errorf("%s %s with nvenc = %q, want cuda", src[0], src[1], got)
 		}
 	}
-	if got := hwaccelFor("mpeg4", "nvenc"); got != "" {
-		t.Errorf("a codec NVDEC doesn't decode got %q", got)
+	for _, src := range [][2]string{{"av1", "yuv420p10le"}, {"h264", "yuv420p10le"}, {"hevc", "yuv444p"}, {"hevc", ""}, {"mpeg4", "yuv420p"}} {
+		if got := hwaccelFor(src[0], src[1], "nvenc"); got != "" {
+			t.Errorf("%s %s with nvenc = %q, NVDEC can't decode it", src[0], src[1], got)
+		}
 	}
 
 	t.Setenv("TRANSCODE_HWACCEL", "vaapi")
-	if got := hwaccelFor("av1", "vaapi"); got != "vaapi" {
+	if got := hwaccelFor("av1", "yuv420p", "vaapi"); got != "vaapi" {
 		t.Errorf("override not used: %q", got)
 	}
-	if got := hwaccelFor("h264", "vaapi"); got != "" {
+	if got := hwaccelFor("h264", "yuv420p", "vaapi"); got != "" {
 		t.Errorf("override applied to h264: %q", got)
 	}
 
 	t.Setenv("TRANSCODE_HWACCEL", "none")
-	if got := hwaccelFor("av1", "libx264"); got != "" {
+	if got := hwaccelFor("av1", "yuv420p", "libx264"); got != "" {
 		t.Errorf("none should disable it, got %q", got)
 	}
-	if got := hwaccelFor("hevc", "nvenc"); got != "" {
+	if got := hwaccelFor("hevc", "yuv420p", "nvenc"); got != "" {
 		t.Errorf("none should disable it with nvenc, got %q", got)
 	}
 
