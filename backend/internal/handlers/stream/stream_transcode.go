@@ -43,7 +43,10 @@ const (
 	reapInterval = 15 * time.Second
 )
 
-var errSegmentMissing = errors.New("segment was not written")
+var (
+	errSegmentMissing = errors.New("segment was not written")
+	errTimedOut       = errors.New("timed out waiting for transcode")
+)
 
 // a transcode folder for one media and audio track, shared by every request for it. Viewers at
 // different places in the video each get an ffmpeg run writing from where they are
@@ -84,6 +87,7 @@ func (h *Handler) getTranscode(key, dir string, manifest streamManifest) (*trans
 
 	if tc, ok := h.transcodes[key]; ok {
 		if tc.usable() && sameSource(tc.manifest, manifest) {
+			tc.update(manifest)
 			return tc, nil
 		}
 		// the file changed under a running transcode, which must not write into the new folder
@@ -98,9 +102,61 @@ func (h *Handler) getTranscode(key, dir string, manifest streamManifest) (*trans
 		}
 	} else {
 		tc.manifest = existing
+		tc.update(manifest)
 	}
 	h.transcodes[key] = tc
 	return tc, nil
+}
+
+/*
+Function:	update
+Purpose:	take what a new play knows that the transcode's manifest doesn't: a subtitle extracted
+since it was made (so new runs stop reading the whole video for it), and the audio tracks.
+The segments stay, they're the same picture either way
+Params:
+  - wanted: the manifest for this play, from the same source and tracks
+*/
+func (tc *transcode) update(wanted streamManifest) {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	if wanted.BurnFile == tc.manifest.BurnFile && wanted.FontsDir == tc.manifest.FontsDir &&
+		len(wanted.Audio) == len(tc.manifest.Audio) && wanted.HDR == tc.manifest.HDR {
+		return
+	}
+	tc.manifest.BurnFile, tc.manifest.FontsDir = wanted.BurnFile, wanted.FontsDir
+	tc.manifest.Audio, tc.manifest.HDR = wanted.Audio, wanted.HDR
+	tc.manifest.Width, tc.manifest.Height = wanted.Width, wanted.Height
+	if err := writeJSONAtomic(filepath.Join(tc.dir, manifestFile), tc.manifest); err != nil {
+		logger.Warn("updating %s: %v", tc.dir, err)
+	}
+}
+
+/*
+Function:	snapshot
+Purpose:	a copy of the manifest, safe to read while runs start
+*/
+func (tc *transcode) snapshot() streamManifest {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	return tc.manifest
+}
+
+/*
+Function:	stopIdle
+Purpose:	kill the runs no viewer has asked for segments from in idle, to free the encoder
+Params:
+  - now: the current time
+  - idle: how long unused counts as idle
+*/
+func (tc *transcode) stopIdle(now time.Time, idle time.Duration) {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	for _, run := range tc.runs {
+		if run.live() && now.Sub(run.lastUsed) > idle {
+			tc.killRun(run)
+		}
+	}
+	tc.prune()
 }
 
 /*
@@ -207,7 +263,7 @@ Params:
   - wanted: the manifest for this play
 */
 func sameSource(existing, wanted streamManifest) bool {
-	return existing.Source != "" && existing.Source == wanted.Source &&
+	return existing.Kind == wanted.Kind && existing.Source != "" && existing.Source == wanted.Source &&
 		existing.Duration > 0 && existing.Duration == wanted.Duration &&
 		existing.AudioIndex == wanted.AudioIndex && existing.BurnIndex == wanted.BurnIndex
 }
@@ -347,7 +403,7 @@ func (tc *transcode) waitForSegment(seg int, deadline time.Time) error {
 		case <-time.After(readyPoll):
 		}
 		if time.Now().After(deadline) {
-			return errors.New("timed out waiting for transcode")
+			return errTimedOut
 		}
 	}
 }
@@ -630,20 +686,86 @@ func fileExists(path string) bool {
 	return err == nil
 }
 
+// the largest picture a transcode sends: 4K is scaled down, which the 1050 Ti encodes several
+// times faster and the connection out of the house carries better
+const (
+	maxOutputWidth  = 1920
+	maxOutputHeight = 1080
+)
+
+/*
+Function:	outputSize
+Purpose:	the size a video is encoded at: its own, or fitted inside maxOutputWidth x
+maxOutputHeight keeping its shape, in even numbers. 0, 0 when the size isn't known
+Params:
+  - width, height: the source's size
+*/
+func outputSize(width, height int) (int, int) {
+	if width <= 0 || height <= 0 {
+		return 0, 0
+	}
+	if width <= maxOutputWidth && height <= maxOutputHeight {
+		return width, height
+	}
+	scale := math.Min(float64(maxOutputWidth)/float64(width), float64(maxOutputHeight)/float64(height))
+	even := func(v float64) int { return int(math.Round(v/2)) * 2 }
+	return even(float64(width) * scale), even(float64(height) * scale)
+}
+
+// HDR (PQ or HLG) to SDR in BT.709, after the picture is scaled down so it's cheap. Hable keeps
+// highlights from clipping
+const toneMapFilter = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709," +
+	"tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv"
+
+/*
+Function:	pictureFilters
+Purpose:	the filters a video goes through before any subtitle: scaled down to outputSize when
+it's bigger, and tone mapped when it's HDR. "" when there's nothing to do
+Params:
+  - manifest: the source's size and whether it's HDR
+*/
+func pictureFilters(manifest streamManifest) string {
+	var filters []string
+	if w, h := outputSize(manifest.Width, manifest.Height); w > 0 && (w != manifest.Width || h != manifest.Height) {
+		filters = append(filters, fmt.Sprintf("scale=%d:%d", w, h))
+	}
+	if manifest.HDR {
+		filters = append(filters, toneMapFilter)
+	}
+	return strings.Join(filters, ",")
+}
+
+// joins filters into a chain, leaving out empty ones
+func chain(filters ...string) string {
+	var kept []string
+	for _, f := range filters {
+		if f != "" {
+			kept = append(kept, f)
+		}
+	}
+	return strings.Join(kept, ",")
+}
+
 /*
 Function:	imageBurnFilter
 Purpose:	the filter graph drawing a picture subtitle (PGS, VobSub) over the video, then the
-encoder's filter. The subtitle is scaled to the video's size, which the probe gave. Only a
-manifest saved before the size was kept falls back to scale2ref, deprecated since ffmpeg 7
+encoder's filter. The picture is scaled down and tone mapped first, and the subtitle scaled to
+that size, so the overlay runs on the smaller frame. Only a manifest saved before the size was
+kept falls back to scale2ref, deprecated since ffmpeg 7
 Params:
   - manifest: the source's video size and the subtitle to burn in
   - filter: the encoder's filter, after the overlay
 */
 func imageBurnFilter(manifest streamManifest, filter string) string {
 	overlay := "overlay=eof_action=pass," + filter + "[out]"
-	if manifest.Width > 0 && manifest.Height > 0 {
-		return fmt.Sprintf("[0:%d]scale=%d:%d[sub];[0:v:0][sub]%s",
-			manifest.BurnIndex, manifest.Width, manifest.Height, overlay)
+	w, h := outputSize(manifest.Width, manifest.Height)
+	if w > 0 {
+		picture := pictureFilters(manifest)
+		if picture == "" {
+			return fmt.Sprintf("[0:%d]scale=%d:%d[sub];[0:v:0][sub]%s", manifest.BurnIndex, w, h, overlay)
+		}
+		return fmt.Sprintf("[0:v:0]%s[video];[0:%d]scale=%d:%d[sub];[video][sub]%s",
+			picture, manifest.BurnIndex, w, h, overlay)
 	}
 	return fmt.Sprintf("[0:%d][0:v:0]scale2ref[sub][video];[video][sub]%s", manifest.BurnIndex, overlay)
 }
@@ -659,22 +781,25 @@ Params:
   - startSeg: the first segment to write
 */
 func transcodeArgs(dir string, manifest streamManifest, startSeg int) []string {
+	if manifest.Kind == kindAudio {
+		return audioArgs(dir, manifest, startSeg)
+	}
 	encoder := transcodeEncoder()
-	offset := strconv.Itoa(startSeg * segmentSecs)
 	args := []string{"-y", "-v", "warning"}
 	if encoder == "vaapi" {
 		args = append(args, "-vaapi_device", vaapiDevice())
 	}
-	if accel := hwaccelFor(manifest.VideoCodec); accel != "" {
+	if accel := hwaccelFor(manifest.VideoCodec, encoder); accel != "" {
 		args = append(args, "-hwaccel", accel)
 	}
 	if startSeg > 0 {
-		args = append(args, "-ss", offset)
+		args = append(args, "-ss", strconv.Itoa(startSeg*segmentSecs))
 	}
 	args = append(args, inputOnlyLocal...)
 	args = append(args, "-i", manifest.Source)
 
 	filter, codec := encoderArgs(encoder)
+	picture := pictureFilters(manifest)
 	burn, burning := findSubtitle(manifest.Subtitles, manifest.BurnIndex)
 	switch {
 	case burning && burn.Image:
@@ -682,21 +807,53 @@ func transcodeArgs(dir string, manifest streamManifest, startSeg int) []string {
 		// The overlay runs on the CPU before any upload to the GPU
 		args = append(args, "-filter_complex", imageBurnFilter(manifest, filter), "-map", "[out]")
 	case burning:
-		args = append(args, "-map", "0:v:0", "-vf", textBurnFilter(manifest.Source, burn.SubIndex, startSeg*segmentSecs)+","+filter)
+		// drawn after scaling, so libass draws at the size that's sent
+		args = append(args, "-map", "0:v:0", "-vf", chain(picture, textBurnFilter(manifest, burn, startSeg*segmentSecs), filter))
 	default:
-		args = append(args, "-map", "0:v:0", "-vf", filter)
+		args = append(args, "-map", "0:v:0", "-vf", chain(picture, filter))
 	}
-	if manifest.AudioIndex >= 0 {
-		args = append(args, "-map", fmt.Sprintf("0:%d", manifest.AudioIndex))
-	}
+	// only the picture is mapped: the audio is its own transcode, an HLS rendition beside this one
 	args = append(args, codec...)
 	args = append(args,
 		// keyframe every segment so HLS can cut there
 		"-force_key_frames", fmt.Sprintf("expr:gte(t,n_forced*%d)", segmentSecs),
-		"-c:a", "aac", "-b:a", "192k", "-ac", "2",
 	)
+	return append(args, hlsArgs(dir, startSeg)...)
+}
+
+/*
+Function:	audioArgs
+Purpose:	ffmpeg arguments for an audio track's own HLS transcode, from a segment onwards: AAC
+stereo, cut every segmentSecs like the picture, on the whole video's timestamps
+Params:
+  - dir: the transcode folder
+  - manifest: the source file and the audio track
+  - startSeg: the first segment to write
+*/
+func audioArgs(dir string, manifest streamManifest, startSeg int) []string {
+	args := []string{"-y", "-v", "warning"}
 	if startSeg > 0 {
-		args = append(args, "-output_ts_offset", offset)
+		args = append(args, "-ss", strconv.Itoa(startSeg*segmentSecs))
+	}
+	args = append(args, inputOnlyLocal...)
+	args = append(args, "-i", manifest.Source,
+		"-map", fmt.Sprintf("0:%d", manifest.AudioIndex), "-vn", "-sn", "-dn",
+		"-c:a", "aac", "-b:a", "192k", "-ac", "2")
+	return append(args, hlsArgs(dir, startSeg)...)
+}
+
+/*
+Function:	hlsArgs
+Purpose:	the output half of a transcode's ffmpeg arguments: timestamps moved to the segment's
+place in the whole video, then HLS segments numbered from it
+Params:
+  - dir: the transcode folder
+  - startSeg: the first segment to write
+*/
+func hlsArgs(dir string, startSeg int) []string {
+	var args []string
+	if startSeg > 0 {
+		args = append(args, "-output_ts_offset", strconv.Itoa(startSeg*segmentSecs))
 	}
 	args = append(args,
 		"-hls_time", strconv.Itoa(segmentSecs),
@@ -715,16 +872,24 @@ func transcodeArgs(dir string, manifest streamManifest, startSeg int) []string {
 
 /*
 Function:	textBurnFilter
-Purpose:	the filters that draw a text subtitle into the video with libass, which also loads the
-fonts attached to the file. After -ss the frames start at 0, so they're moved back to
-their time in the file while libass draws, and libass shows the lines for that place
+Purpose:	the filters that draw a text subtitle into the video with libass: from the subtitle
+extracted from the file with its fonts when there is one, otherwise from the file itself, which
+libass reads all of first (minutes for a big movie on the NAS). After -ss the frames start at 0,
+so they're moved back to their time in the file while libass draws, and libass shows the lines
+for that place
 Params:
-  - source: the file the subtitle is in
-  - subIndex: the subtitle's place among the file's subtitle streams
+  - manifest: the source file, and the extracted subtitle and fonts if there are some
+  - burn: the subtitle
   - offset: seconds into the file the run starts at
 */
-func textBurnFilter(source string, subIndex, offset int) string {
-	subtitles := fmt.Sprintf("subtitles=filename=%s:si=%d", escapeFilterValue(filepath.ToSlash(source)), subIndex)
+func textBurnFilter(manifest streamManifest, burn subtitleTrack, offset int) string {
+	subtitles := fmt.Sprintf("subtitles=filename=%s:si=%d", escapeFilterValue(filepath.ToSlash(manifest.Source)), burn.SubIndex)
+	if manifest.BurnFile != "" {
+		subtitles = "subtitles=filename=" + escapeFilterValue(filepath.ToSlash(manifest.BurnFile))
+		if manifest.FontsDir != "" {
+			subtitles += ":fontsdir=" + escapeFilterValue(filepath.ToSlash(manifest.FontsDir))
+		}
+	}
 	if offset == 0 {
 		return subtitles
 	}
@@ -802,24 +967,37 @@ func encoderArgs(encoder string) (string, []string) {
 	}
 }
 
+// codecs NVDEC decodes, on cards that have it for the codec. ffmpeg decodes on the CPU
+// instead when the card can't (the 1050 Ti has no AV1)
+var cudaDecodes = map[string]bool{"h264": true, "hevc": true, "av1": true, "vp9": true, "mpeg2video": true}
+
 /*
 Function:	hwaccelFor
-Purpose:	GPU decoder to use for a source codec. Only AV1 gets one: this ffmpeg decodes it with
-libaom at ~3.5x realtime vs ~15x on the GPU, while HEVC/H.264 are already fast on the
-CPU (and slower with -hwaccel auto). TRANSCODE_HWACCEL overrides the platform
-default, "none" turns it off
+Purpose:	GPU decoder to use for a source codec. With NVENC, NVDEC decodes what it can: 4K HEVC
+10-bit is too slow to decode on the server's CPU. Otherwise only AV1 gets one: this ffmpeg
+decodes it with libaom at ~3.5x realtime vs ~15x on the GPU, while 1080p HEVC/H.264 are fast on
+the CPU (and slower with -hwaccel auto). Frames come back to the CPU for the filters, and ffmpeg
+decodes on the CPU when the GPU can't. TRANSCODE_HWACCEL overrides the platform default,
+"none" turns it off
 Params:
   - codec: the source video codec from ffprobe
+  - encoder: the encoder from transcodeEncoder
 */
-func hwaccelFor(codec string) string {
-	if codec != "av1" {
+func hwaccelFor(codec, encoder string) string {
+	accel := os.Getenv("TRANSCODE_HWACCEL")
+	if accel == "none" {
 		return ""
 	}
-	accel := os.Getenv("TRANSCODE_HWACCEL")
-	if accel == "" && runtime.GOOS == "windows" {
-		accel = "d3d11va"
-	}
-	if accel == "none" {
+	switch {
+	case encoder == "nvenc" && cudaDecodes[codec]:
+		if accel == "" {
+			accel = "cuda"
+		}
+	case codec == "av1":
+		if accel == "" && runtime.GOOS == "windows" {
+			accel = "d3d11va"
+		}
+	default:
 		return ""
 	}
 	return accel

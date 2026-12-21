@@ -18,6 +18,20 @@ export function segmentMarks(segments, duration) {
 }
 
 /**
+ * Which of hls.js's audio renditions plays an audio track of the file. Each rendition's
+ * playlist sits in that track's folder on the server, a<stream index>
+ * @param {object[]} renditions hls.audioTracks, each with its playlist url
+ * @param {number} audioIndex the file's stream index of the track
+ * @returns its place in renditions, -1 when it isn't one
+ */
+export function renditionFor(renditions, audioIndex) {
+    return (renditions ?? []).findIndex(r => {
+        const match = /\/a(\d+)\/playlist\.m3u8/.exec(r?.url ?? "")
+        return match !== null && Number(match[1]) === audioIndex
+    })
+}
+
+/**
  * How far ahead the video has loaded from where it's playing
  * @param {TimeRanges} ranges the video's buffered ranges
  * @param {number} t where it's playing, in seconds

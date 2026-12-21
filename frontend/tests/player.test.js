@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { bufferedEnd, prefersNativeHls, seekFraction, segmentMarks } from "../src/utils/player"
+import { bufferedEnd, prefersNativeHls, renditionFor, seekFraction, segmentMarks } from "../src/utils/player"
 
 function ranges(...pairs) {
     return { length: pairs.length, start: i => pairs[i][0], end: i => pairs[i][1] }
@@ -63,5 +63,23 @@ describe("prefers native HLS", () => {
     it("needs the browser to play HLS", () => {
         expect(prefersNativeHls(video(""), safari)).toBe(false)
         expect(prefersNativeHls(null, safari)).toBe(false)
+    })
+})
+
+describe("rendition for", () => {
+    const renditions = [
+        { url: "https://x/stream/segments/movie/1/a1/playlist.m3u8?t=abc" },
+        { url: "https://x/stream/segments/movie/1/a12/playlist.m3u8?t=abc" },
+    ]
+
+    it("finds the rendition playing a track", () => {
+        expect(renditionFor(renditions, 12)).toBe(1)
+        expect(renditionFor(renditions, 1)).toBe(0)
+    })
+
+    it("is -1 for a track that isn't one", () => {
+        expect(renditionFor(renditions, 2)).toBe(-1)
+        expect(renditionFor(undefined, 1)).toBe(-1)
+        expect(renditionFor([{}], 1)).toBe(-1)
     })
 })

@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/Mantie7553/MediaHub/backend/internal/animemerge"
@@ -35,6 +36,7 @@ import (
 	"github.com/Mantie7553/MediaHub/backend/internal/platform/archive"
 	"github.com/Mantie7553/MediaHub/backend/internal/platform/auth"
 	"github.com/Mantie7553/MediaHub/backend/internal/platform/logger"
+	"github.com/Mantie7553/MediaHub/backend/internal/subcache"
 	"github.com/Mantie7553/MediaHub/backend/internal/uploads"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/cors"
@@ -136,10 +138,16 @@ func (s *Server) routes() {
 	searchHandler := search.NewHandler(s.db)
 	s.search = searchHandler
 	streamHandler := stream.NewHandler(s.db)
+	// text subtitles pulled out of the videos, kept beside them on the NAS. A folder nobody used
+	// in 90 days goes, which also clears ones for files replaced or deleted
+	subtitles := subcache.New(filepath.Join(os.Getenv("MEDIA_ROOT"), "subtitle-cache"))
+	subtitles.SweepEvery(24*time.Hour, 90*24*time.Hour)
+	streamHandler.UseSubtitleCache(subtitles)
 	syncHandler := sync.NewHandler(s.db)
 	s.sync = syncHandler
 	s.intros = introscan.New(s.db)
 	syncHandler.UseIntroScanner(s.intros)
+	syncHandler.UseSubtitleCache(subtitles)
 	syncHandler.UseMetadataFill(metafill.New(s.db, metafill.DefaultSources()))
 	webhooksHandler := webhooks.NewHandler(s.db, syncHandler)
 	usersHandler := users.NewHandler(s.db)
@@ -239,6 +247,7 @@ func (s *Server) routes() {
 			r.Get("/stream/media/{type}/{id}", streamHandler.StreamMedia)
 			r.Post("/stream/media/{type}/{id}/prepare", streamHandler.PrepareMedia)
 			r.Get("/stream/skip/{type}/{id}", streamHandler.SkipTimes)
+			r.Get("/stream/media/{type}/{id}/subtitles", streamHandler.SubtitleStatus)
 			r.Get("/stream/music/{id}/url", streamHandler.SignTrackURL)
 
 			// Media Handler Endpoints

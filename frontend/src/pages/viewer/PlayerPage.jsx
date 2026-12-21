@@ -10,7 +10,7 @@ import useDocumentTitle from "../../hooks/useDocumentTitle"
 import usePreferences, { savePreferences } from "../../hooks/usePreferences"
 import { prepareStream } from "../../services/mediaService"
 import { watchedBetween } from "../../utils/watchTime"
-import { prefersNativeHls } from "../../utils/player"
+import { prefersNativeHls, renditionFor } from "../../utils/player"
 import useVideoState from "../../hooks/useVideoState"
 import usePlayerChrome from "../../hooks/usePlayerChrome"
 import useAirPlay from "../../hooks/useAirPlay"
@@ -50,6 +50,12 @@ export default function PlayerPage() {
     const [selectedSubtitle, setSelectedSubtitle] = useState(-1);
     // stream index of the subtitle burned into the current stream, -1 for none
     const [burned, setBurned] = useState(-1);
+    // a subtitle the server is still pulling out of the file, burned in once it's ready; -1 for none
+    const [pendingSubtitle, setPendingSubtitle] = useState(-1);
+    // the server's name for the picture playing (v, v-b5), stopped there when a switch leaves it
+    const variantRef = useRef(null);
+    // hls.js while it plays, to change audio renditions
+    const hlsRef = useRef(null);
     // what's being switched while a new stream starts, e.g. "Switching audio…"
     const [switching, setSwitching] = useState("");
     const [prefsMessage, setPrefsMessage] = useState("");
@@ -122,12 +128,14 @@ export default function PlayerPage() {
     // start makes the server wait until the transcode reaches that point, audio picks the
     // track (otherwise the user's preferred language). keepSubtitle keeps the current choice.
     // burn is the subtitle to burn into the video (-1 none), otherwise the server burns in the
-    // one the user's preferences pick
-    function fetchStream(start = 0, audio = null, keepSubtitle = undefined, burn = undefined) {
+    // one the user's preferences pick. replaces is the picture being left, which the server stops
+    // encoding
+    function fetchStream(start = 0, audio = null, keepSubtitle = undefined, burn = undefined, replaces = undefined) {
         const params = {}
         if (start > 0) params.start = Math.floor(start)
         if (audio !== null) params.audio = audio
         if (burn !== undefined) params.burn = burn
+        if (replaces) params.replaces = replaces
         if (prefersNativeHls(videoRef.current)) params.native = 1
 
         return api.get(`/stream/media/${type}/${id}`, { params })
@@ -140,6 +148,8 @@ export default function PlayerPage() {
                 setAudioTracks(res.data.audio ?? [])
                 setSubtitles(tracks)
                 setBurned(res.data.burned ?? -1)
+                setPendingSubtitle(res.data.subtitle_pending ?? -1)
+                variantRef.current = res.data.variant ?? null
 
                 if (keepSubtitle === undefined) {
                     setSelectedSubtitle((res.data.subtitles ?? []).findIndex(t => t.default))
@@ -160,9 +170,10 @@ export default function PlayerPage() {
         choicesRef.current = {
             audio: audioTracks.find(a => a.selected)?.index ?? null,
             subtitle: selectedSubtitle >= 0 ? subtitles[selectedSubtitle]?.label ?? null : null,
-            burn: burned,
+            // one still loading is asked for again, not dropped
+            burn: pendingSubtitle >= 0 ? pendingSubtitle : burned,
         }
-    }, [audioTracks, subtitles, selectedSubtitle, burned])
+    }, [audioTracks, subtitles, selectedSubtitle, burned, pendingSubtitle])
 
     useEffect(() => {
         fetchStream(initialPosition)
@@ -185,6 +196,34 @@ export default function PlayerPage() {
     useEffect(() => {
         if (error) videoRef.current?.pause()
     }, [error])
+
+    // a movie's subtitle can take minutes to pull out of the file the first time. It plays
+    // without it meanwhile; once it's out, the stream restarts with it burned in
+    useEffect(() => {
+        if (pendingSubtitle < 0) return
+        toast.warning("Subtitles are loading, they'll show in a moment")
+        let cancelled = false
+        let timer = null
+        const check = () => {
+            api.get(`/stream/media/${type}/${id}/subtitles`)
+                .then(res => {
+                    if (cancelled) return
+                    if (!res.data.ready) {
+                        timer = setTimeout(check, 5000)
+                        return
+                    }
+                    const { audio, subtitle } = choicesRef.current
+                    restartStream(audio, pendingSubtitle, subtitle, "Adding subtitles…")
+                })
+                .catch(() => { if (!cancelled) timer = setTimeout(check, 15000) })
+        }
+        timer = setTimeout(check, 5000)
+        return () => {
+            cancelled = true
+            clearTimeout(timer)
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- polls once per subtitle waited for; the choices are read when it's ready
+    }, [pendingSubtitle, type, id])
 
     function retry() {
         setError(null)
@@ -295,6 +334,7 @@ export default function PlayerPage() {
                 },
             })
 
+            hlsRef.current = hls
             hls.loadSource(playlistUrl)
             hls.attachMedia(video)
             hls.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -304,7 +344,13 @@ export default function PlayerPage() {
             hls.on(Hls.Events.FRAG_LOADED, () => {
                 reminted = false
             })
+            hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => setSwitching(""))
             hls.on(Hls.Events.ERROR, (_, data) => {
+                if (data.details === Hls.ErrorDetails.AUDIO_TRACK_LOAD_ERROR ||
+                    data.details === Hls.ErrorDetails.AUDIO_TRACK_LOAD_TIMEOUT) {
+                    setSwitching("")
+                    toast.error(null, "Could not switch the audio track")
+                }
                 const status = data.response?.code ?? data.networkDetails?.status
                 if (status !== 401) return
                 remint("Playback session expired")?.then(url => {
@@ -313,6 +359,7 @@ export default function PlayerPage() {
             })
             return () => {
                 destroyed = true
+                if (hlsRef.current === hls) hlsRef.current = null
                 hls.destroy()
                 video.src = ""
             }
@@ -321,8 +368,9 @@ export default function PlayerPage() {
     }, [playlistUrl])
 
     /**
-     * Restart playback from the current position with another audio track or burned in
-     * subtitle. Each combination is its own transcode on the server. Returns whether it worked
+     * Restart playback from the current position with another burned in subtitle (or audio
+     * track, on a player that can't change renditions). Each picture is its own transcode on
+     * the server, which stops the one being left. Returns whether it worked
      */
     function restartStream(audio, burn, keepSubtitle, message) {
         const video = videoRef.current
@@ -331,21 +379,52 @@ export default function PlayerPage() {
         autoplayRef.current = !video.paused
         setSwitching(message)
         setPrefsMessage("")
+        // play what's loaded meanwhile, without asking for more of the picture being left: that
+        // would start its encoding again on the server
+        const leaving = hlsRef.current
+        const replaces = burn !== burned ? variantRef.current : undefined
+        if (replaces) leaving?.stopLoad()
 
-        return fetchStream(video.currentTime, audio, keepSubtitle, burn)
+        return fetchStream(video.currentTime, audio, keepSubtitle, burn, replaces)
             .then(url => {
                 setPlaylistUrl(url)
                 return true
             })
             .catch(err => {
                 // the current stream keeps playing, so this doesn't need to stop playback
+                if (replaces && hlsRef.current === leaving) leaving?.startLoad()
                 setSwitching("")
                 toast.error(err, message === "Switching audio…" ? "Could not switch the audio track" : "Could not change the subtitles")
                 return false
             })
     }
 
+    /**
+     * Play another audio track. Each is a rendition beside the picture, so the player changes to
+     * it without restarting; only a player without renditions restarts the stream
+     */
     function switchAudio(index) {
+        const select = () => setAudioTracks(tracks => tracks.map(a => ({ ...a, selected: a.index === index })))
+        const hls = hlsRef.current
+        if (hls) {
+            const rendition = renditionFor(hls.audioTracks, index)
+            if (rendition >= 0) {
+                if (rendition !== hls.audioTrack) {
+                    setSwitching("Switching audio…")
+                    hls.audioTrack = rendition
+                }
+                select()
+                return
+            }
+        }
+        // Safari's own player lists them in the order the server does
+        const native = videoRef.current?.audioTracks
+        const place = audioTracks.findIndex(a => a.index === index)
+        if (!hls && native && native.length === audioTracks.length && place >= 0) {
+            for (let i = 0; i < native.length; i++) native[i].enabled = i === place
+            select()
+            return
+        }
         restartStream(index, burned, currentSubtitleLabel(), "Switching audio…")
     }
 
@@ -359,6 +438,8 @@ export default function PlayerPage() {
         const burn = track ? track.index : -1
         setSelectedSubtitle(i)
         setPrefsMessage("")
+        // another choice replaces the one still loading
+        setPendingSubtitle(-1)
         if (burn === burned) return
 
         const audio = audioTracks.find(a => a.selected)?.index ?? null
@@ -862,6 +943,9 @@ export default function PlayerPage() {
                             </label>
                             {switching && <span className="text-xs text-base-content/60 flex items-center gap-2">
                                 <span className="loading loading-spinner loading-xs"></span> {switching}
+                            </span>}
+                            {!switching && pendingSubtitle >= 0 && <span className="text-xs text-base-content/60 flex items-center gap-2">
+                                <span className="loading loading-spinner loading-xs"></span> Subtitles are loading…
                             </span>}
                             <button className="btn btn-sm btn-primary" onClick={saveAsDefault}>
                                 Use these languages by default

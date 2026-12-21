@@ -626,6 +626,11 @@ func (h *Handler) syncMovie(m arr.RadarrMovie, maps arr.AnimeMaps) error {
 	}
 	if first {
 		h.notifyAdded(mediaItemID, 1)
+		// only a new file: going through the whole library would read terabytes off the NAS.
+		// Others are extracted when their details page is first opened
+		if h.subs != nil {
+			h.subs.Start(*filePath)
+		}
 	}
 	return nil
 }

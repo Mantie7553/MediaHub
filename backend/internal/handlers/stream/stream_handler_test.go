@@ -64,7 +64,10 @@ func TestServeSegmentRejectsTraversal(t *testing.T) {
 		{"ffmpeg playlist", "episode", "1", "a1", "ffmpeg.m3u8", http.StatusBadRequest},
 		{"half written subtitle", "episode", "1", "a1", "subs_3.ass.tmp", http.StatusBadRequest},
 		{"subtitle file (subtitles are burned in)", "episode", "1", "a1", "subs_3.vtt", http.StatusBadRequest},
-		{"burned in variant", "episode", "1", "a1-b4", "playlist9.ts", http.StatusNotFound},
+		{"burned in picture", "episode", "1", "v-b4", "playlist9.ts", http.StatusNotFound},
+		{"old combined variant", "episode", "1", "a1-b4", "playlist9.ts", http.StatusBadRequest},
+		{"master of an audio track", "episode", "1", "a1", "master.m3u8", http.StatusBadRequest},
+		{"master without a transcode", "episode", "1", "v", "master.m3u8", http.StatusNotFound},
 		{"unwritten segment without a transcode", "episode", "1", "a1", "playlist5.ts", http.StatusNotFound},
 	}
 
@@ -108,5 +111,43 @@ func TestNativeTokenTTL(t *testing.T) {
 		if got := nativeTokenTTL(tt.duration); got != tt.want {
 			t.Errorf("nativeTokenTTL(%v) = %v, want %v", tt.duration, got, tt.want)
 		}
+	}
+}
+
+// the picture with each audio track as a rendition, the chosen one first to play, every URL signed
+func TestMasterPlaylist(t *testing.T) {
+	manifest := streamManifest{Width: 3840, Height: 2160, Audio: []audioTrack{
+		{Index: 1, Language: "jpn", Label: "Japanese"},
+		{Index: 2, Language: "eng", Label: "English"},
+		{Index: 3, Language: "eng", Label: "English"},
+		{Index: 4, Language: "und", Label: `Say "hi"`},
+	}}
+	got := masterPlaylist(manifest, 2, "?t=abc")
+	for _, want := range []string{
+		`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Japanese",LANGUAGE="jpn",DEFAULT=NO,AUTOSELECT=YES,URI="../a1/playlist.m3u8?t=abc"`,
+		`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English",LANGUAGE="eng",DEFAULT=YES,AUTOSELECT=YES,URI="../a2/playlist.m3u8?t=abc"`,
+		// names differ within the group
+		`NAME="English (2)",LANGUAGE="eng",DEFAULT=NO`,
+		// no language when it's unknown, and no quote breaking the attribute
+		`NAME="Say 'hi'",DEFAULT=NO`,
+		`#EXT-X-STREAM-INF:BANDWIDTH=8400000,CODECS="avc1.64002a,mp4a.40.2",RESOLUTION=1920x1080,AUDIO="audio"` + "\nplaylist.m3u8?t=abc\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("master missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Count(got, "DEFAULT=YES") != 1 {
+		t.Errorf("not exactly one default:\n%s", got)
+	}
+
+	// an audio track that isn't there: the first plays
+	if got := masterPlaylist(manifest, 9, ""); !strings.Contains(got, `NAME="Japanese",LANGUAGE="jpn",DEFAULT=YES`) {
+		t.Errorf("the first track isn't the default:\n%s", got)
+	}
+
+	// a video without audio has no group
+	silent := masterPlaylist(streamManifest{}, -1, "?t=x")
+	if strings.Contains(silent, "AUDIO") || strings.Contains(silent, "mp4a") {
+		t.Errorf("a silent video lists audio:\n%s", silent)
 	}
 }
