@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"github.com/Mantie7553/MediaHub/backend/internal/introscan"
 	"github.com/Mantie7553/MediaHub/backend/internal/metafill"
+	"github.com/Mantie7553/MediaHub/backend/internal/subcache"
 
 	"github.com/Mantie7553/MediaHub/backend/internal/clients/anilist"
 	"github.com/Mantie7553/MediaHub/backend/internal/clients/arr"
@@ -25,7 +26,16 @@ type Handler struct {
 	intros *introscan.Scanner
 	// fills in details titles are missing after a full sync, nil for none
 	fill *metafill.Filler
+	// pulls a new movie's text subtitles out of the file, nil for none
+	subs *subcache.Cache
 }
+
+/*
+Function:	UseSubtitleCache
+Purpose:	extract a movie's text subtitles when its file first arrives, so its first play
+doesn't wait minutes for libass to read the whole file
+*/
+func (h *Handler) UseSubtitleCache(c *subcache.Cache) { h.subs = c }
 
 /*
 Function:	UseIntroScanner

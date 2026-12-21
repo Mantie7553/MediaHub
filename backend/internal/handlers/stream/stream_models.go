@@ -8,9 +8,11 @@ type probeStream struct {
 	CodecType string `json:"codec_type"`
 	CodecName string `json:"codec_name"`
 	// a video's size in pixels
-	Width       int `json:"width"`
-	Height      int `json:"height"`
-	Disposition struct {
+	Width  int `json:"width"`
+	Height int `json:"height"`
+	// a video's transfer function: smpte2084 (PQ) or arib-std-b67 (HLG) are HDR
+	ColorTransfer string `json:"color_transfer"`
+	Disposition   struct {
 		Default int `json:"default"`
 		Forced  int `json:"forced"`
 	} `json:"disposition"`
@@ -47,9 +49,9 @@ type probeResult struct {
 }
 
 type audioTrack struct {
-	Index    int
-	Language string
-	Label    string
+	Index    int    `json:"index"`
+	Language string `json:"language"`
+	Label    string `json:"label"`
 }
 
 // subtitle track, burned into the video when chosen: a text one (SRT, ASS) drawn by libass,
@@ -65,18 +67,35 @@ type subtitleTrack struct {
 	FileDefault bool   `json:"file_default"`
 }
 
+// the two kinds of transcode of a video: its picture (with any burned in subtitle) and each of
+// its audio tracks, played together as HLS renditions so changing the audio doesn't encode the
+// picture again
+const (
+	kindVideo = "video"
+	kindAudio = "audio"
+)
+
 // what a transcode contains, saved as stream.json in the transcode folder
 type streamManifest struct {
+	Kind       string  `json:"kind"`
 	Source     string  `json:"source"`
 	Duration   float64 `json:"duration"`
 	VideoCodec string  `json:"video_codec"`
 	// the video's size, 0 when unknown (manifests saved before it was kept)
-	Width         int             `json:"width"`
-	Height        int             `json:"height"`
+	Width  int  `json:"width"`
+	Height int  `json:"height"`
+	HDR    bool `json:"hdr"` // tone mapped to SDR
+	// audio: the track encoded. video: -1, the audio comes from the audio transcodes
 	AudioIndex    int             `json:"audio_index"`
 	AudioLanguage string          `json:"audio_language"`
 	BurnIndex     int             `json:"burn_index"` // subtitle drawn into the video, -1 for none
 	Subtitles     []subtitleTrack `json:"subtitles"`
+	// a text subtitle extracted from the source (see subcache), and the fonts attached to the
+	// source. Empty to read the subtitle from the source itself
+	BurnFile string `json:"burn_file,omitempty"`
+	FontsDir string `json:"fonts_dir,omitempty"`
+	// video: every audio track, the renditions of the master playlist
+	Audio []audioTrack `json:"audio,omitempty"`
 }
 
 type languagePreferences struct {
@@ -103,6 +122,11 @@ type streamResponse struct {
 	Audio     []audioResponse    `json:"audio"`
 	Subtitles []subtitleResponse `json:"subtitles"`
 	Burned    int                `json:"burned"` // the subtitle burned into this stream, -1 for none
+	// the picture's transcode, which a switch of subtitle passes back as replaces
+	Variant string `json:"variant"`
+	// a subtitle that will be burned in once it's extracted from the file, -1 for none. The
+	// stream plays without it meanwhile
+	SubtitlePending int `json:"subtitle_pending"`
 }
 
 type skipResponse struct {

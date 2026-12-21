@@ -15,12 +15,15 @@ export function errorMessage(err, fallback = "Something went wrong") {
     }
 
     const status = err.response?.status
-    if (status === 502 || status === 503 || status === 504) {
+    const data = err.response?.data
+    // the server's own reason for a 503/504 (busy, too slow to start) comes as JSON, which a
+    // proxy's error never is
+    const reason = typeof data?.error === "string" && data.error
+    if ((status === 502 || status === 503 || status === 504) && !reason) {
         return "The server is restarting or unreachable, try again in a moment"
     }
     if (status === 404) return "Not found"
 
-    const data = err.response?.data
     if (typeof data === "string" && data.trim()) return capitalize(data.trim())
     if (typeof data?.error === "string" && data.error) return capitalize(data.error)
 

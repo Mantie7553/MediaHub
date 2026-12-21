@@ -14,6 +14,11 @@ describe("errorMessage", () => {
         expect(errorMessage(withStatus(status, "Bad Gateway"))).toMatch(/restarting or unreachable/)
     })
 
+    it.each([503, 504])("passes on the server's own reason for a %i", (status) => {
+        const reason = { error: "the server is busy transcoding other videos, try again in a moment" }
+        expect(errorMessage(withStatus(status, reason))).toBe("The server is busy transcoding other videos, try again in a moment")
+    })
+
     it("says not found for a 404", () => {
         expect(errorMessage(withStatus(404, "not found"))).toBe("Not found")
     })

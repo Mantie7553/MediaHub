@@ -180,16 +180,21 @@ func TestWaitForSegment(t *testing.T) {
 
 func TestTranscodeArgs(t *testing.T) {
 	t.Setenv("TRANSCODE_ENCODER", "amf")
-	args := strings.Join(transcodeArgs("out", streamManifest{Source: "in.mkv", BurnIndex: -1, AudioIndex: 2}, 0), " ")
+	video := streamManifest{Kind: kindVideo, Source: "in.mkv", BurnIndex: -1, AudioIndex: -1}
+	args := strings.Join(transcodeArgs("out", video, 0), " ")
 	for _, want := range []string{
-		"-map 0:v:0", "-map 0:2", "-b:v 6M", "-maxrate 8M", "-forced_idr 1",
-		"-hls_time 4", "-start_number 0", "-hls_flags temp_file", "-ac 2",
+		"-map 0:v:0", "-b:v 6M", "-maxrate 8M", "-forced_idr 1",
+		"-hls_time 4", "-start_number 0", "-hls_flags temp_file",
 		// the input may only be read as a local file
 		"-protocol_whitelist file -i in.mkv",
 	} {
 		if !strings.Contains(args, want) {
 			t.Errorf("args missing %q: %s", want, args)
 		}
+	}
+	// the audio is its own rendition
+	if strings.Contains(args, "-c:a") || strings.Contains(args, "-map 0:2") {
+		t.Errorf("the picture's transcode has audio: %s", args)
 	}
 	if strings.Contains(args, "-ss") || strings.Contains(args, "-output_ts_offset") {
 		t.Errorf("a run from the start seeks: %s", args)
@@ -199,7 +204,7 @@ func TestTranscodeArgs(t *testing.T) {
 		t.Errorf("ffmpeg writes the served playlist: %s", args)
 	}
 
-	resumed := strings.Join(transcodeArgs("out", streamManifest{Source: "in.mkv", BurnIndex: -1, AudioIndex: 2}, 150), " ")
+	resumed := strings.Join(transcodeArgs("out", video, 150), " ")
 	// each run has its own ffmpeg playlist, so runs at the same time don't share one
 	if !strings.HasSuffix(args, "ffmpeg-0.m3u8") || !strings.HasSuffix(resumed, "ffmpeg-150.m3u8") {
 		t.Errorf("runs don't write their own ffmpeg playlist: %s / %s", args, resumed)
@@ -210,9 +215,82 @@ func TestTranscodeArgs(t *testing.T) {
 		}
 	}
 
-	noAudio := strings.Join(transcodeArgs("out", streamManifest{Source: "in.mkv", BurnIndex: -1, AudioIndex: -1}, 0), " ")
-	if strings.Contains(noAudio, "-map 0:-1") {
-		t.Errorf("mapped a missing audio track: %s", noAudio)
+	if strings.Contains(args, "-map 0:-1") {
+		t.Errorf("mapped a missing audio track: %s", args)
+	}
+}
+
+func TestAudioTranscodeArgs(t *testing.T) {
+	t.Setenv("TRANSCODE_ENCODER", "nvenc")
+	audio := streamManifest{Kind: kindAudio, Source: "in.mkv", BurnIndex: -1, AudioIndex: 2, VideoCodec: "hevc"}
+	args := strings.Join(transcodeArgs("out", audio, 0), " ")
+	for _, want := range []string{"-protocol_whitelist file -i in.mkv", "-map 0:2", "-vn", "-c:a aac", "-ac 2",
+		"-hls_time 4", "-start_number 0", "-hls_flags temp_file"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("audio args missing %q: %s", want, args)
+		}
+	}
+	// nothing of the picture: no encoder, no GPU
+	for _, bad := range []string{"-c:v", "-hwaccel", "-force_key_frames", "-vf"} {
+		if strings.Contains(args, bad) {
+			t.Errorf("audio args contain %q: %s", bad, args)
+		}
+	}
+	resumed := strings.Join(transcodeArgs("out", audio, 150), " ")
+	for _, want := range []string{"-ss 600 -protocol_whitelist file -i in.mkv", "-output_ts_offset 600", "-start_number 150"} {
+		if !strings.Contains(resumed, want) {
+			t.Errorf("resumed audio args missing %q: %s", want, resumed)
+		}
+	}
+}
+
+func TestOutputSize(t *testing.T) {
+	for _, tt := range []struct{ w, h, wantW, wantH int }{
+		{1920, 1080, 1920, 1080},
+		{1280, 720, 1280, 720},
+		{3840, 2160, 1920, 1080},
+		// scope films keep their shape
+		{3840, 1600, 1920, 800},
+		{4096, 2160, 1920, 1012},
+		{0, 0, 0, 0},
+	} {
+		if w, h := outputSize(tt.w, tt.h); w != tt.wantW || h != tt.wantH {
+			t.Errorf("outputSize(%d, %d) = %d, %d, want %d, %d", tt.w, tt.h, w, h, tt.wantW, tt.wantH)
+		}
+	}
+}
+
+// a 4K HDR movie is scaled down and tone mapped before anything is drawn on it
+func TestTranscodeArgs4KHDR(t *testing.T) {
+	t.Setenv("TRANSCODE_ENCODER", "nvenc")
+	t.Setenv("TRANSCODE_HWACCEL", "")
+	movie := streamManifest{Kind: kindVideo, Source: "in.mkv", BurnIndex: -1, AudioIndex: -1,
+		VideoCodec: "hevc", Width: 3840, Height: 2160, HDR: true}
+	args := strings.Join(transcodeArgs("out", movie, 0), " ")
+	want := "-vf scale=1920:1080," + toneMapFilter + ",format=yuv420p"
+	if !strings.Contains(args, want) {
+		t.Errorf("args missing %q: %s", want, args)
+	}
+	if !strings.Contains(args, "-hwaccel cuda -protocol_whitelist") {
+		t.Errorf("NVENC doesn't decode HEVC on the GPU: %s", args)
+	}
+
+	// a text subtitle is drawn at the smaller size, after the tone mapping
+	movie.BurnIndex = 3
+	movie.Subtitles = []subtitleTrack{{Index: 3, SubIndex: 0}, {Index: 4, SubIndex: 1, Image: true}}
+	movie.BurnFile, movie.FontsDir = "/cache/x/sub-0.ass", "/cache/x/fonts"
+	args = strings.Join(transcodeArgs("out", movie, 0), " ")
+	want = "-vf scale=1920:1080," + toneMapFilter + ",subtitles=filename=/cache/x/sub-0.ass:fontsdir=/cache/x/fonts,format=yuv420p"
+	if !strings.Contains(args, want) {
+		t.Errorf("args missing %q: %s", want, args)
+	}
+
+	// a picture subtitle is scaled to the smaller size and laid over the scaled picture
+	movie.BurnIndex = 4
+	args = strings.Join(transcodeArgs("out", movie, 0), " ")
+	want = "-filter_complex [0:v:0]scale=1920:1080," + toneMapFilter + "[video];[0:4]scale=1920:1080[sub];[video][sub]overlay=eof_action=pass,format=yuv420p[out]"
+	if !strings.Contains(args, want) {
+		t.Errorf("args missing %q: %s", want, args)
 	}
 }
 
@@ -233,7 +311,7 @@ func TestTranscodeEncoder(t *testing.T) {
 
 	t.Setenv("TRANSCODE_ENCODER", "vaapi")
 	t.Setenv("TRANSCODE_VAAPI_DEVICE", "")
-	args := strings.Join(transcodeArgs("out", streamManifest{Source: "in.mkv", BurnIndex: -1, AudioIndex: 1}, 0), " ")
+	args := strings.Join(transcodeArgs("out", streamManifest{Kind: kindVideo, Source: "in.mkv", BurnIndex: -1, AudioIndex: -1}, 0), " ")
 	for _, want := range []string{"-vaapi_device /dev/dri/renderD128", "format=nv12,hwupload", "-c:v h264_vaapi", "-maxrate 8M"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("vaapi args missing %q: %s", want, args)
@@ -280,7 +358,7 @@ func TestTranscodeArgsBurnIn(t *testing.T) {
 	} {
 		t.Setenv("TRANSCODE_ENCODER", encoder)
 		args := strings.Join(transcodeArgs("out", manifest, 0), " ")
-		for _, want := range []string{"-filter_complex [0:4]scale=1920:1080[sub];[0:v:0][sub]" + chain, "-map [out]", "-map 0:1"} {
+		for _, want := range []string{"-filter_complex [0:4]scale=1920:1080[sub];[0:v:0][sub]" + chain, "-map [out]"} {
 			if !strings.Contains(args, want) {
 				t.Errorf("%s args missing %q: %s", encoder, want, args)
 			}
@@ -321,6 +399,15 @@ func TestTranscodeArgsTextBurnIn(t *testing.T) {
 		t.Errorf("resumed args missing %q: %s", want, resumed)
 	}
 
+	// one extracted from the file is drawn from there, with the file's fonts, not read from the file
+	extracted := manifest
+	extracted.BurnFile, extracted.FontsDir = "D:/cache/ab/sub-0.ass", "D:/cache/ab/fonts"
+	got := strings.Join(transcodeArgs("out", extracted, 10), " ")
+	want = `-vf setpts=PTS+40/TB,subtitles=filename=D\\:/cache/ab/sub-0.ass:fontsdir=D\\:/cache/ab/fonts,setpts=PTS-40/TB,format=yuv420p`
+	if !strings.Contains(got, want) {
+		t.Errorf("extracted subtitle args missing %q: %s", want, got)
+	}
+
 	// a subtitle the file doesn't have is never burned
 	missing := manifest
 	missing.BurnIndex = 9
@@ -345,8 +432,9 @@ func TestEscapeFilterValue(t *testing.T) {
 
 func TestVariantRe(t *testing.T) {
 	for v, want := range map[string]bool{
-		"a1": true, "a-1": true, "a2-b5": true, "a-1-b3": true,
-		"a2-b": false, "a2-b-1": false, "b5": false, "a2-b5-b6": false, "a2/b5": false,
+		"v": true, "v-b5": true, "a1": true, "a12": true,
+		"a-1": false, "a2-b5": false, "v-b": false, "v-b-1": false, "b5": false, "v-b5-b6": false,
+		"v/b5": false, "a": false, "va1": false,
 	} {
 		if got := variantRe.MatchString(v); got != want {
 			t.Errorf("variantRe(%q) = %v, want %v", v, got, want)
@@ -356,21 +444,33 @@ func TestVariantRe(t *testing.T) {
 
 func TestHwaccelFor(t *testing.T) {
 	t.Setenv("TRANSCODE_HWACCEL", "")
-	if got := hwaccelFor("hevc"); got != "" {
-		t.Errorf("hevc should decode on the CPU, got %q", got)
+	if got := hwaccelFor("hevc", "libx264"); got != "" {
+		t.Errorf("hevc should decode on the CPU without NVENC, got %q", got)
+	}
+	// with NVENC, NVDEC decodes: 4K HEVC is too much for the CPU
+	for _, codec := range []string{"hevc", "h264", "av1"} {
+		if got := hwaccelFor(codec, "nvenc"); got != "cuda" {
+			t.Errorf("%s with nvenc = %q, want cuda", codec, got)
+		}
+	}
+	if got := hwaccelFor("mpeg4", "nvenc"); got != "" {
+		t.Errorf("a codec NVDEC doesn't decode got %q", got)
 	}
 
 	t.Setenv("TRANSCODE_HWACCEL", "vaapi")
-	if got := hwaccelFor("av1"); got != "vaapi" {
+	if got := hwaccelFor("av1", "vaapi"); got != "vaapi" {
 		t.Errorf("override not used: %q", got)
 	}
-	if got := hwaccelFor("h264"); got != "" {
+	if got := hwaccelFor("h264", "vaapi"); got != "" {
 		t.Errorf("override applied to h264: %q", got)
 	}
 
 	t.Setenv("TRANSCODE_HWACCEL", "none")
-	if got := hwaccelFor("av1"); got != "" {
+	if got := hwaccelFor("av1", "libx264"); got != "" {
 		t.Errorf("none should disable it, got %q", got)
+	}
+	if got := hwaccelFor("hevc", "nvenc"); got != "" {
+		t.Errorf("none should disable it with nvenc, got %q", got)
 	}
 
 	args := strings.Join(transcodeArgs("out", streamManifest{Source: "in.mkv", BurnIndex: -1, VideoCodec: "av1", AudioIndex: 1}, 0), " ")
