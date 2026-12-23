@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -154,5 +155,16 @@ func TestMasterPlaylist(t *testing.T) {
 	silent := masterPlaylist(streamManifest{}, -1, "?t=x")
 	if strings.Contains(silent, "AUDIO") || strings.Contains(silent, "mp4a") {
 		t.Errorf("a silent video lists audio:\n%s", silent)
+	}
+}
+
+func TestRenditionNames(t *testing.T) {
+	got := renditionNames([]audioTrack{
+		{Index: 1, Label: "Japanese"}, {Index: 2, Label: "English"}, {Index: 3, Label: "English"},
+		{Index: 4, Label: `The "Cut"`}, {Index: 5},
+	})
+	want := []string{"Japanese", "English", "English (2)", "The 'Cut'", "Track 5"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
