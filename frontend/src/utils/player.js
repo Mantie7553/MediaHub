@@ -31,20 +31,42 @@ export function renditionFor(renditions, audioIndex) {
     })
 }
 
+// jpn and ja are the same language, Safari may give either
+function canonicalLanguage(language) {
+    try {
+        return new Intl.Locale(language).language
+    } catch {
+        return ""
+    }
+}
+
 /**
- * Play one of the file's audio tracks in Safari's own player, which lists them in the order the
- * server does
+ * Play one of the file's audio tracks in Safari's own player. Safari lists them in no fixed
+ * order, so the track is found by its name in the playlist, or by its language when only one
+ * track on each side has it
  * @param {AudioTrackList} native the video's audioTracks
- * @param {object[]} tracks the file's audio tracks, each with its stream index
+ * @param {object[]} tracks the file's audio tracks: { index, name, language }
  * @param {number} audioIndex the stream index of the track to play
- * @returns whether it could, false when the player's list isn't the file's
+ * @returns whether it could, false when Safari's list doesn't have the track
  */
 export function enableNativeAudio(native, tracks, audioIndex) {
-    const place = tracks.findIndex(a => a.index === audioIndex)
-    if (!native || native.length !== tracks.length || place < 0) return false
-    for (let i = 0; i < native.length; i++) {
-        // one already right is left alone, so nothing reloads
-        if (native[i].enabled !== (i === place)) native[i].enabled = i === place
+    const wanted = tracks.find(a => a.index === audioIndex)
+    if (!native || !wanted) return false
+    const listed = Array.from({ length: native.length }, (_, i) => native[i])
+
+    let matches = listed.filter(t => t.label && t.label === wanted.name)
+    if (matches.length !== 1) {
+        const language = canonicalLanguage(wanted.language)
+        const sameLanguage = t => language !== "" && language !== "und" && canonicalLanguage(t.language) === language
+        matches = tracks.filter(sameLanguage).length === 1 ? listed.filter(sameLanguage) : []
+    }
+    if (matches.length !== 1) return false
+
+    // turned on before the rest are turned off, and one already right is left alone, so
+    // nothing reloads
+    if (!matches[0].enabled) matches[0].enabled = true
+    for (const track of listed) {
+        if (track !== matches[0] && track.enabled) track.enabled = false
     }
     return true
 }

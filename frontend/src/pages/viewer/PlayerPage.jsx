@@ -291,15 +291,28 @@ export default function PlayerPage() {
         // Safari's own player, the only one it can send to a TV with AirPlay. Its token lasts the
         // whole video, so a failure is more likely a dropped connection: load it again, once
         if (prefersNativeHls(video)) {
-            const onLoaded = () => {
-                // Safari can start on a track in the device's language instead of the chosen one
+            // Safari starts on a track in the device's language instead of the chosen one. It can
+            // list the tracks after the video loads, so this runs again as they're added and when
+            // it first plays, but not after: the viewer can change it in Safari's own controls
+            const nativeTracks = video.audioTracks
+            let started = false
+            const playChosenAudio = () => {
+                if (started) return
                 const { audio, audioTracks: tracks } = choicesRef.current
-                enableNativeAudio(video.audioTracks, tracks, audio)
+                enableNativeAudio(nativeTracks, tracks, audio)
+            }
+            const onLoaded = () => {
+                started = false
+                playChosenAudio()
                 if (!resume && startAtRef.current > 0) video.currentTime = startAtRef.current
                 onStreamReady(video, resume)
                 resume = null
             }
-            const onPlaying = () => { reminted = false }
+            const onPlaying = () => {
+                reminted = false
+                playChosenAudio()
+                started = true
+            }
             const onError = () => {
                 const code = video.error?.code
                 if (!code || code === MediaError.MEDIA_ERR_ABORTED) return
@@ -310,12 +323,14 @@ export default function PlayerPage() {
             video.addEventListener("loadedmetadata", onLoaded)
             video.addEventListener("playing", onPlaying)
             video.addEventListener("error", onError)
+            nativeTracks?.addEventListener?.("addtrack", playChosenAudio)
             video.src = playlistUrl
             return () => {
                 destroyed = true
                 video.removeEventListener("loadedmetadata", onLoaded)
                 video.removeEventListener("playing", onPlaying)
                 video.removeEventListener("error", onError)
+                nativeTracks?.removeEventListener?.("addtrack", playChosenAudio)
                 video.removeAttribute("src")
                 video.load()
             }

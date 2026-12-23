@@ -67,27 +67,38 @@ describe("prefers native HLS", () => {
 })
 
 describe("enable native audio", () => {
-    const tracks = [{ index: 1 }, { index: 2 }, { index: 5 }]
-    const list = (...enabled) => enabled.map(on => ({ enabled: on }))
+    const tracks = [
+        { index: 1, name: "Japanese", language: "jpn" },
+        { index: 2, name: "English", language: "eng" },
+        { index: 5, name: "English (2)", language: "eng" },
+    ]
+    const track = (label, language, enabled = false) => ({ label, language, enabled })
+    const playing = native => native.filter(t => t.enabled).map(t => t.label || t.language)
 
-    it("plays only the chosen track", () => {
-        const native = list(false, true, false)
+    it("finds the track by name, whatever order Safari lists them in", () => {
+        const native = [track("English (2)", "en"), track("English", "en", true), track("Japanese", "ja")]
         expect(enableNativeAudio(native, tracks, 1)).toBe(true)
-        expect(native).toEqual(list(true, false, false))
+        expect(playing(native)).toEqual(["Japanese"])
         expect(enableNativeAudio(native, tracks, 5)).toBe(true)
-        expect(native).toEqual(list(false, false, true))
+        expect(playing(native)).toEqual(["English (2)"])
     })
-    it("changes nothing when the player's list isn't the file's", () => {
-        const native = list(false, true)
+    it("goes by language when there are no names", () => {
+        const native = [track("", "en", true), track("", "en"), track("", "ja")]
+        expect(enableNativeAudio(native, tracks, 1)).toBe(true)
+        expect(playing(native)).toEqual(["ja"])
+    })
+    it("changes nothing when it can't tell which track it is", () => {
+        const native = [track("", "en"), track("", "en"), track("", "ja", true)]
+        expect(enableNativeAudio(native, tracks, 2)).toBe(false)
+        expect(playing(native)).toEqual(["ja"])
+    })
+    it("changes nothing without the track or Safari's list", () => {
+        const native = [track("English", "en", true)]
         expect(enableNativeAudio(native, tracks, 1)).toBe(false)
-        expect(native).toEqual(list(false, true))
-        expect(enableNativeAudio(undefined, tracks, 1)).toBe(false)
-    })
-    it("changes nothing for a track the file doesn't have", () => {
-        const native = list(false, true, false)
         expect(enableNativeAudio(native, tracks, 9)).toBe(false)
         expect(enableNativeAudio(native, tracks, null)).toBe(false)
-        expect(native).toEqual(list(false, true, false))
+        expect(enableNativeAudio(undefined, tracks, 1)).toBe(false)
+        expect(playing(native)).toEqual(["English"])
     })
 })
 

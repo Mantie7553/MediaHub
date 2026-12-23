@@ -509,11 +509,14 @@ func writeStreamURLs(w http.ResponseWriter, r *http.Request, mediaType, mediaID 
 		Variant:         p.videoVariant,
 		SubtitlePending: p.pendingSub,
 	}
-	for _, a := range audioTracks(p.streams) {
+	audio := audioTracks(p.streams)
+	names := renditionNames(audio)
+	for i, a := range audio {
 		resp.Audio = append(resp.Audio, audioResponse{
 			Index:    a.Index,
 			Language: a.Language,
 			Label:    a.Label,
+			Name:     names[i],
 			Selected: a.Index == p.audioIndex,
 		})
 	}
@@ -536,6 +539,29 @@ func writeStreamURLs(w http.ResponseWriter, r *http.Request, mediaType, mediaID 
 var languageRe = regexp.MustCompile(`^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$`)
 
 /*
+Function:	renditionNames
+Purpose:	the name of each audio track in the master playlist, all different. Safari lists the
+tracks in no fixed order, so the frontend finds one by this name
+Params:
+  - tracks: the file's audio tracks
+*/
+func renditionNames(tracks []audioTrack) []string {
+	names := make([]string, len(tracks))
+	seen := map[string]int{}
+	for i, a := range tracks {
+		name := strings.ReplaceAll(a.Label, `"`, "'")
+		if name == "" {
+			name = "Track " + strconv.Itoa(a.Index)
+		}
+		if seen[name]++; seen[name] > 1 {
+			name += fmt.Sprintf(" (%d)", seen[name])
+		}
+		names[i] = name
+	}
+	return names
+}
+
+/*
 Function:	masterPlaylist
 Purpose:	the playlist a player opens: the picture, with each audio track as a rendition it can
 change to without a new transcode of the picture. Every URL carries the token
@@ -554,22 +580,14 @@ func masterPlaylist(manifest streamManifest, defaultAudio int, query string) str
 		if !slices.ContainsFunc(manifest.Audio, func(a audioTrack) bool { return a.Index == defaultAudio }) {
 			defaultAudio = manifest.Audio[0].Index
 		}
-		// names must differ within the group
-		seen := map[string]int{}
-		for _, a := range manifest.Audio {
-			name := strings.ReplaceAll(a.Label, `"`, "'")
-			if name == "" {
-				name = "Track " + strconv.Itoa(a.Index)
-			}
-			if seen[name]++; seen[name] > 1 {
-				name += fmt.Sprintf(" (%d)", seen[name])
-			}
-			attrs := fmt.Sprintf(`TYPE=AUDIO,GROUP-ID="audio",NAME="%s"`, name)
+		names := renditionNames(manifest.Audio)
+		for i, a := range manifest.Audio {
+			attrs := fmt.Sprintf(`TYPE=AUDIO,GROUP-ID="audio",NAME="%s"`, names[i])
 			if a.Language != "und" && languageRe.MatchString(a.Language) {
 				attrs += fmt.Sprintf(`,LANGUAGE="%s"`, a.Language)
 			}
-			// Safari's own player picks among the AUTOSELECT tracks by the device's language, over
-			// the default, so only the chosen one is. The others can still be changed to
+			// only the chosen one is for players to pick by themselves. Safari still picks by the
+			// device's language, so the frontend turns the chosen one on there
 			if a.Index == defaultAudio {
 				attrs += ",DEFAULT=YES,AUTOSELECT=YES"
 			} else {

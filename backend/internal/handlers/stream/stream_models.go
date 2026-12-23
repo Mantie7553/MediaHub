@@ -109,6 +109,7 @@ type audioResponse struct {
 	Index    int    `json:"index"`
 	Language string `json:"language"`
 	Label    string `json:"label"`
+	Name     string `json:"name"` // its name in the master playlist
 	Selected bool   `json:"selected"`
 }
 
