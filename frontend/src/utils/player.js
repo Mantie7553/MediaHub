@@ -32,6 +32,24 @@ export function renditionFor(renditions, audioIndex) {
 }
 
 /**
+ * Play one of the file's audio tracks in Safari's own player, which lists them in the order the
+ * server does
+ * @param {AudioTrackList} native the video's audioTracks
+ * @param {object[]} tracks the file's audio tracks, each with its stream index
+ * @param {number} audioIndex the stream index of the track to play
+ * @returns whether it could, false when the player's list isn't the file's
+ */
+export function enableNativeAudio(native, tracks, audioIndex) {
+    const place = tracks.findIndex(a => a.index === audioIndex)
+    if (!native || native.length !== tracks.length || place < 0) return false
+    for (let i = 0; i < native.length; i++) {
+        // one already right is left alone, so nothing reloads
+        if (native[i].enabled !== (i === place)) native[i].enabled = i === place
+    }
+    return true
+}
+
+/**
  * How far ahead the video has loaded from where it's playing
  * @param {TimeRanges} ranges the video's buffered ranges
  * @param {number} t where it's playing, in seconds

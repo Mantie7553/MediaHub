@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { bufferedEnd, prefersNativeHls, renditionFor, seekFraction, segmentMarks } from "../src/utils/player"
+import { bufferedEnd, enableNativeAudio, prefersNativeHls, renditionFor, seekFraction, segmentMarks } from "../src/utils/player"
 
 function ranges(...pairs) {
     return { length: pairs.length, start: i => pairs[i][0], end: i => pairs[i][1] }
@@ -63,6 +63,31 @@ describe("prefers native HLS", () => {
     it("needs the browser to play HLS", () => {
         expect(prefersNativeHls(video(""), safari)).toBe(false)
         expect(prefersNativeHls(null, safari)).toBe(false)
+    })
+})
+
+describe("enable native audio", () => {
+    const tracks = [{ index: 1 }, { index: 2 }, { index: 5 }]
+    const list = (...enabled) => enabled.map(on => ({ enabled: on }))
+
+    it("plays only the chosen track", () => {
+        const native = list(false, true, false)
+        expect(enableNativeAudio(native, tracks, 1)).toBe(true)
+        expect(native).toEqual(list(true, false, false))
+        expect(enableNativeAudio(native, tracks, 5)).toBe(true)
+        expect(native).toEqual(list(false, false, true))
+    })
+    it("changes nothing when the player's list isn't the file's", () => {
+        const native = list(false, true)
+        expect(enableNativeAudio(native, tracks, 1)).toBe(false)
+        expect(native).toEqual(list(false, true))
+        expect(enableNativeAudio(undefined, tracks, 1)).toBe(false)
+    })
+    it("changes nothing for a track the file doesn't have", () => {
+        const native = list(false, true, false)
+        expect(enableNativeAudio(native, tracks, 9)).toBe(false)
+        expect(enableNativeAudio(native, tracks, null)).toBe(false)
+        expect(native).toEqual(list(false, true, false))
     })
 })
 
