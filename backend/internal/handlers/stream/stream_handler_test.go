@@ -124,7 +124,7 @@ func TestMasterPlaylist(t *testing.T) {
 	}}
 	got := masterPlaylist(manifest, 2, "?t=abc")
 	for _, want := range []string{
-		`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Japanese",LANGUAGE="jpn",DEFAULT=NO,AUTOSELECT=YES,URI="../a1/playlist.m3u8?t=abc"`,
+		`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Japanese",LANGUAGE="jpn",DEFAULT=NO,AUTOSELECT=NO,URI="../a1/playlist.m3u8?t=abc"`,
 		`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English",LANGUAGE="eng",DEFAULT=YES,AUTOSELECT=YES,URI="../a2/playlist.m3u8?t=abc"`,
 		// names differ within the group
 		`NAME="English (2)",LANGUAGE="eng",DEFAULT=NO`,
@@ -139,9 +139,14 @@ func TestMasterPlaylist(t *testing.T) {
 	if strings.Count(got, "DEFAULT=YES") != 1 {
 		t.Errorf("not exactly one default:\n%s", got)
 	}
+	// or Safari picks another by the device's language
+	if strings.Count(got, "AUTOSELECT=YES") != 1 {
+		t.Errorf("not only the chosen track is auto-selectable:\n%s", got)
+	}
 
 	// an audio track that isn't there: the first plays
-	if got := masterPlaylist(manifest, 9, ""); !strings.Contains(got, `NAME="Japanese",LANGUAGE="jpn",DEFAULT=YES`) {
+	if got := masterPlaylist(manifest, 9, ""); !strings.Contains(got, `NAME="Japanese",LANGUAGE="jpn",DEFAULT=YES,AUTOSELECT=YES`) ||
+		strings.Count(got, "AUTOSELECT=YES") != 1 {
 		t.Errorf("the first track isn't the default:\n%s", got)
 	}
 

@@ -10,7 +10,7 @@ import useDocumentTitle from "../../hooks/useDocumentTitle"
 import usePreferences, { savePreferences } from "../../hooks/usePreferences"
 import { prepareStream } from "../../services/mediaService"
 import { watchedBetween } from "../../utils/watchTime"
-import { prefersNativeHls, renditionFor } from "../../utils/player"
+import { enableNativeAudio, prefersNativeHls, renditionFor } from "../../utils/player"
 import useVideoState from "../../hooks/useVideoState"
 import usePlayerChrome from "../../hooks/usePlayerChrome"
 import useAirPlay from "../../hooks/useAirPlay"
@@ -165,10 +165,11 @@ export default function PlayerPage() {
     }
 
     // the current choices, for the token remint handler which is set up once per playlist
-    const choicesRef = useRef({ audio: null, subtitle: null, burn: -1 })
+    const choicesRef = useRef({ audio: null, audioTracks: [], subtitle: null, burn: -1 })
     useEffect(() => {
         choicesRef.current = {
             audio: audioTracks.find(a => a.selected)?.index ?? null,
+            audioTracks,
             subtitle: selectedSubtitle >= 0 ? subtitles[selectedSubtitle]?.label ?? null : null,
             // one still loading is asked for again, not dropped
             burn: pendingSubtitle >= 0 ? pendingSubtitle : burned,
@@ -291,6 +292,9 @@ export default function PlayerPage() {
         // whole video, so a failure is more likely a dropped connection: load it again, once
         if (prefersNativeHls(video)) {
             const onLoaded = () => {
+                // Safari can start on a track in the device's language instead of the chosen one
+                const { audio, audioTracks: tracks } = choicesRef.current
+                enableNativeAudio(video.audioTracks, tracks, audio)
                 if (!resume && startAtRef.current > 0) video.currentTime = startAtRef.current
                 onStreamReady(video, resume)
                 resume = null
@@ -417,11 +421,7 @@ export default function PlayerPage() {
                 return
             }
         }
-        // Safari's own player lists them in the order the server does
-        const native = videoRef.current?.audioTracks
-        const place = audioTracks.findIndex(a => a.index === index)
-        if (!hls && native && native.length === audioTracks.length && place >= 0) {
-            for (let i = 0; i < native.length; i++) native[i].enabled = i === place
+        if (!hls && enableNativeAudio(videoRef.current?.audioTracks, audioTracks, index)) {
             select()
             return
         }

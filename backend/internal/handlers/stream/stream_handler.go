@@ -568,10 +568,12 @@ func masterPlaylist(manifest streamManifest, defaultAudio int, query string) str
 			if a.Language != "und" && languageRe.MatchString(a.Language) {
 				attrs += fmt.Sprintf(`,LANGUAGE="%s"`, a.Language)
 			}
+			// Safari's own player picks among the AUTOSELECT tracks by the device's language, over
+			// the default, so only the chosen one is. The others can still be changed to
 			if a.Index == defaultAudio {
 				attrs += ",DEFAULT=YES,AUTOSELECT=YES"
 			} else {
-				attrs += ",DEFAULT=NO,AUTOSELECT=YES"
+				attrs += ",DEFAULT=NO,AUTOSELECT=NO"
 			}
 			attrs += fmt.Sprintf(`,URI="../a%d/%s%s"`, a.Index, playlistFile, query)
 			b.WriteString("#EXT-X-MEDIA:" + attrs + "\n")
