@@ -263,7 +263,8 @@ func (c *ArrClient) GetEpisodeFilePath(episodeFileID int) (string, error) {
 
 /*
 Function:	AddMovie
-Purpose:	Add a movie for tracking to the Radarr client
+Purpose:	Add a movie for tracking to the Radarr client, and have Radarr search for it right
+away. Without that Radarr only watches for new releases
 Params:
   - tmdbID: the id of the movie to track
   - qualityProfileID: the id of the quality profile to use while searching
@@ -276,6 +277,9 @@ func (c *ArrClient) AddMovie(tmdbID int, qualityProfileID int, rootFolderPath st
 		"qualityProfileId": qualityProfileID,
 		"rootFolderPath":   rootFolderPath,
 		"monitored":        true,
+		"addOptions": map[string]any{
+			"searchForMovie": true,
+		},
 	})
 	if err != nil {
 		return 0, err
@@ -310,6 +314,38 @@ func (c *ArrClient) AddMovie(tmdbID int, qualityProfileID int, rootFolderPath st
 	}
 
 	return result.ID, nil
+}
+
+/*
+Function:	SearchMovie
+Purpose:	have Radarr search for a movie it already has. Radarr queues the search and answers
+before it is done
+Params:
+  - movieID: the Radarr movie id
+*/
+func (c *ArrClient) SearchMovie(movieID int) error {
+	body, err := json.Marshal(map[string]any{"name": "MoviesSearch", "movieIds": []int{movieID}})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest("POST", c.config.BaseURL+"/api/v3/command", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Api-Key", c.config.APIKey)
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode/100 != 2 {
+		msg, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("radarr returned %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	return nil
 }
 
 /*

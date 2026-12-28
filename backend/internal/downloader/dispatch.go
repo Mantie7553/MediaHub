@@ -170,12 +170,16 @@ func Dispatch(db *sql.DB, requestID string, mediaItemID string,
 			return fail("couldn't find this movie's TMDB id: "+err.Error(), fmt.Errorf("radarr lookup failed: %w", err))
 		}
 
-		// Radarr may already have it; otherwise add it and start downloading
+		// Radarr may already have it, then it only needs a search; otherwise add it, which
+		// searches too
 		if movieID == 0 {
 			movieID, err = rClient.AddMovie(tmdbID, qualityProfile(rClient, movieProfile(isAnime)), dest)
 			if err != nil {
 				return fail("Radarr: "+err.Error(), fmt.Errorf("internal server error"))
 			}
+		} else if err := searchExistingMovie(rClient, movieID); err != nil {
+			// the movie is still in Radarr, so the request stands
+			logger.Warn("couldn't have Radarr search for %s: %s", ref.Title, err.Error())
 		}
 
 		// save the content as a radarr item in the database
@@ -206,6 +210,26 @@ func Dispatch(db *sql.DB, requestID string, mediaItemID string,
 
 	// return the new id and no error
 	return jobID, nil
+}
+
+/*
+Function:	searchExistingMovie
+Purpose:	have Radarr search for a movie it already has. One with a file, or one Radarr was told
+not to monitor, is left alone
+Params:
+  - client: the Radarr client
+  - movieID: the Radarr movie id
+*/
+func searchExistingMovie(client *arr.ArrClient, movieID int) error {
+	// asked by id: a lookup result isn't sure to carry the file and monitored state
+	movie, err := client.GetMovie(movieID)
+	if err != nil {
+		return err
+	}
+	if movie.HasFile || !movie.Monitored {
+		return nil
+	}
+	return client.SearchMovie(movieID)
 }
 
 // a quality profile setting: the environment variable naming it and the name used when unset.
